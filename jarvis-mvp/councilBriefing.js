@@ -16,6 +16,7 @@ export function buildExecutiveCouncilBriefing(synthesis = {}, plan = null) {
       { label: "Confianca", value: confidenceBadge(synthesis.confidence).label },
       { label: "Consenso", value: String(consensus.length) },
       { label: "Divergencias", value: String(dissent.length) },
+      { label: "Nao verificados", value: String(unverified.length) },
       { label: "Riscos", value: String(risks.length) }
     ],
     consensus: takeUseful(consensus, "Sem consenso repetido entre agentes ainda."),
@@ -46,7 +47,7 @@ function takeUseful(items, emptyText) {
   if (!items.length) {
     return [{ text: emptyText, sources: [], muted: true, impact: "" }];
   }
-  return items.slice(0, MAX_ITEMS).map((item) => ({
+  return items.map((item) => ({
     text: item.text,
     sources: item.sources,
     muted: false,

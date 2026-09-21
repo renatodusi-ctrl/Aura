@@ -10,6 +10,7 @@ import {
   recordJobEvent,
   updateJobStatus
 } from "./memory.js";
+import { recordProviderRun } from "./costTelemetry.js";
 import { runJobCommand } from "./supervisor.js";
 import { filteredToolEnv, prepareToolSpawn } from "./processTools.js";
 
@@ -122,6 +123,20 @@ export async function runCodexAsk({
   }
   removeOptionalFile(outputPath);
 
+  try {
+    recordProviderRun({
+      provider: "codex",
+      keyLabel: "Codex",
+      model: codex.version || "codex",
+      source: "Codex CLI",
+      operation: "codex.ask",
+      outputText: [result.stdout, result.stderr, lastMessage].filter(Boolean).join("\n"),
+      metadata: { jobId: job.id }
+    });
+  } catch {
+    // Cost telemetry must not break Codex runs.
+  }
+
   return {
     job: getJob(job.id),
     codex,
@@ -144,7 +159,8 @@ export async function runCodexImplement({
   confirmed = false,
   bin = process.env.AURA_CODEX_BIN || DEFAULT_CODEX_BIN,
   timeoutMs,
-  testCommand
+  testCommand,
+  env = {}
 }) {
   const job = getJob(jobId);
   if (!job) {
@@ -209,7 +225,8 @@ export async function runCodexImplement({
     cwd: queued.workspace,
     timeoutMs: timeoutMs || queued.timeoutMs,
     input: finalPrompt,
-    finalize: false
+    finalize: false,
+    env
   });
 
   const lastMessage = readOptionalFile(outputPath);
@@ -378,6 +395,20 @@ export async function runCodexImplement({
     criticReview: true,
     qualityGate: criticReview.gate
   });
+
+  try {
+    recordProviderRun({
+      provider: "codex",
+      keyLabel: "Codex",
+      model: codex.version || "codex",
+      source: "Codex CLI",
+      operation: "codex.implement",
+      outputText: [result.stdout, result.stderr, typeof lastMessage === "string" ? lastMessage : ""].filter(Boolean).join("\n"),
+      metadata: { jobId: job.id }
+    });
+  } catch {
+    // Cost telemetry must not break Codex runs.
+  }
 
   return {
     job: finalJob,

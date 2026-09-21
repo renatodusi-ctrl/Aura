@@ -1,0 +1,80 @@
+import assert from "node:assert/strict";
+import path from "node:path";
+import { spawn } from "node:child_process";
+
+const child = spawn(process.execPath, [path.join(import.meta.dirname, "project-fixture.mjs")], { stdio: ["ignore", "pipe", "pipe"] });
+const closed = new Promise(resolve => child.on("close", resolve));
+let output = "";
+try {
+  const base = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Fixture did not start.")), 20000);
+    child.stdout.on("data", chunk => {
+      output += chunk;
+      const match = output.match(/ready at (http:\/\/127\.0\.0\.1:\d+)/);
+      if (match) { clearTimeout(timer); resolve(match[1]); }
+    });
+    child.on("error", error => { clearTimeout(timer); reject(error); });
+    child.on("exit", code => { clearTimeout(timer); reject(new Error(`Fixture exited: ${code}`)); });
+  });
+  const { token } = await fetch(`${base}/api/session`).then(response => response.json());
+  const request = async (route, body, expected = 200) => {
+    const response = await fetch(`${base}${route}`, { method: body ? "POST" : "GET", headers: { "X-AURA-Session": token, "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    const result = await response.json();
+    assert.equal(response.status, expected, `${route}: ${JSON.stringify(result)}`);
+    return result;
+  };
+  assert.equal((await fetch(`${base}/api/projects`)).status, 401);
+  assert.equal((await fetch(`${base}/data/project-accounts.json`)).status, 404);
+  const { projects } = await request("/api/projects");
+  const fusion = projects.find(project => project.accountId === "fusion");
+  const claro = projects.find(project => project.accountId === "claro");
+  const pessoal = projects.find(project => project.accountId === "pessoal");
+  await request(`/api/github/issues?project=${pessoal.id}`, null, 503);
+  assert.equal((await request(`/api/github/issues?project=${fusion.id}`)).status.login, "fixture-fusion");
+  assert.equal((await request(`/api/github/issues?project=${claro.id}`)).status.login, "fixture-claro");
+  await request("/api/github/issues/7/import-task", {}, 400);
+  const a = await request("/api/github/issues/7/import-task", { projectId: fusion.id }, 201);
+  const duplicate = await request("/api/github/issues/7/import-task", { projectId: fusion.id });
+  assert.equal(a.task.id, duplicate.task.id);
+  const b = await request("/api/github/issues/7/import-task", { projectId: claro.id }, 201);
+  assert.notEqual(a.task.id, b.task.id);
+  const next = await request("/api/github/issues/8/import-task", { projectId: fusion.id }, 201);
+  await request(`/api/project-queue/${next.queue.id}`, { action: "up" });
+  assert.equal((await request(`/api/project-queue?project=${fusion.id}`)).items[0].id, next.queue.id);
+  assert.equal((await request(`/api/project-queue?project=${claro.id}`)).items.length, 1);
+  await request(`/api/project-queue/${next.queue.id}`, { action: "pause" });
+  await request(`/api/project-queue/${next.queue.id}`, { action: "develop" }, 409);
+  await request(`/api/project-queue/${next.queue.id}`, { action: "resume" });
+  const prepared = await request(`/api/project-queue/${a.queue.id}`, { action: "develop" }, 202);
+  assert.equal(prepared.job.workspace, fusion.workspace);
+  assert.equal(prepared.job.metadata.github.login, "fixture-fusion");
+  assert.equal(prepared.job.status, "awaiting_confirm");
+  assert.ok(prepared.job.goal.includes("Descricao completa da issue 7"));
+  assert.equal((await request(`/api/project-queue/${a.queue.id}`, { action: "develop" })).job.id, prepared.job.id);
+  await request(`/api/jobs/${prepared.job.id}/codex/implement`, { confirmed: false }, 400);
+  assert.equal((await request(`/api/jobs/${prepared.job.id}`)).job.status, "awaiting_confirm");
+  await request("/api/github/issues/8/state", { projectId: fusion.id, state: "closed", confirmed: "false" }, 403);
+  await request("/api/github/issues/8/state", { projectId: fusion.id, state: "closed", confirmed: true });
+  await request(`/api/project-queue/${next.queue.id}`, { action: "develop" }, 409);
+  const external = (await request("/api/codex/activity")).external;
+  assert.equal(external.threads[0].title, "Evolucao externa do Codex");
+  assert.equal(external.liveStatusAvailable, false);
+  const chat = await request("/api/local/chat", { text: "Mostre o status dos trabalhos no Codex" });
+  assert.ok(chat.reply.includes("tarefas externas"));
+  const textImport = await request("/api/local/chat", { text: "Adicione a issue 8 na fila de Claro/project" });
+  assert.equal(textImport.queue.accountId, "claro");
+  const textPause = await request("/api/local/chat", { text: "Pause a issue 8 na fila de Claro/project" });
+  assert.equal(textPause.queue.state, "paused");
+  await request("/api/local/chat", { text: "Aura, nao retome a issue 8 na fila de Claro/project" });
+  assert.equal((await request(`/api/project-queue?project=${claro.id}`)).items.find(item => item.issueNumber === 8).state, "paused");
+  await request("/api/local/chat", { text: "Retome a issue 8 na fila de Claro/project" });
+  const textPrepare = await request("/api/local/chat", { text: "Prepare a issue 8 de Claro/project" });
+  assert.equal(textPrepare.job.status, "awaiting_confirm");
+  assert.equal(textPrepare.job.metadata.github.login, "fixture-claro");
+  console.log("Project HTTP integration passed: account routing, queues, preparation, confirmation and Codex history.");
+} finally {
+  child.kill();
+  const force = setTimeout(() => child.kill("SIGKILL"), 3000);
+  await closed;
+  clearTimeout(force);
+}

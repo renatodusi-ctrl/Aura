@@ -51,6 +51,10 @@ export function buildCouncilImplementationPlan(sourceJob = {}, synthesis = {}) {
     summary,
     confidence: cleanText(synthesis.confidence) || "baixa",
     steps: buildPlanSteps({ sourceJob, summary, consensus, dissent, risks, unverified }),
+    review: {
+      dissent: normalizeReviewItems(synthesis.dissent),
+      unverified: normalizeReviewItems(synthesis.unverified)
+    },
     likelyFiles,
     risks: risks.length ? risks.slice(0, 4) : ["Mudancas exigem confirmacao visual antes de escrever no workspace."],
     verification: verificationForPlan(summary),
@@ -69,6 +73,8 @@ export function implementationGoalFromPlan(sourceJob = {}, plan = {}) {
     "",
     "Passos:",
     ...normalizeItems(plan.steps).map((step, index) => `${index + 1}. ${step}`),
+    ...reviewSection("Divergencias a revisar (nao sao instrucoes aprovadas)", plan.review?.dissent),
+    ...reviewSection("Itens nao verificados (exigem evidencia antes de decidir)", plan.review?.unverified),
     "",
     "Arquivos provaveis:",
     ...normalizeItems(plan.likelyFiles).map((file) => `- ${file}`),
@@ -197,6 +203,24 @@ function resumePathForJob(job) {
     return "Voltar para a decisao original ou revisar artefatos.";
   }
   return "Aguardar conclusao ou pausar a demanda.";
+}
+
+function reviewSection(title, items) {
+  const review = normalizeReviewItems(items);
+  return review.length ? ["", `${title}:`, ...review.map((item) =>
+    `- ${item.text}${item.sources.length ? ` (Fontes: ${item.sources.join(", ")})` : ""}`
+  )] : [];
+}
+
+function normalizeReviewItems(items) {
+  return (Array.isArray(items) ? items : []).map((item) => {
+    const sources = item?.sources || item?.source;
+    return {
+      text: cleanText(typeof item === "string" ? item : item?.text || item?.question),
+      sources: unique(Array.isArray(sources) ? sources : [sources]),
+      reason: cleanText(item?.reason)
+    };
+  }).filter((item) => item.text);
 }
 
 function normalizeItems(items) {

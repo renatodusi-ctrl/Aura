@@ -11,6 +11,7 @@ import {
   updateJobMetadata,
   updateJobStatus
 } from "./memory.js";
+import { recordProviderRun } from "./costTelemetry.js";
 import { envForAnalyst, filteredToolEnv, killProcessTree, prepareToolSpawn } from "./processTools.js";
 import { redactText } from "./redaction.js";
 
@@ -467,6 +468,19 @@ export async function runAnalysts({
     });
 
     analystResults.push({ name, detection: health, result, response: normalized, error });
+    try {
+      recordProviderRun({
+        provider: name,
+        keyLabel: displayName(name),
+        model: health?.model || health?.version || name,
+        source: `${displayName(name)} CLI`,
+        operation: "council.initial-analysis",
+        outputText: output,
+        metadata: { jobId: job.id, round: 1, demo: Boolean(job.metadata?.demo) }
+      });
+    } catch {
+      // Cost telemetry must not break the Conselho.
+    }
     recordAnalystOutcome(job.id, name, outcomeForResult(result, error), {
       stage: "initial-analysis",
       exitCode: result.exitCode,
@@ -582,6 +596,19 @@ export async function runAnalysts({
         });
 
         analystResults.push({ name, detection: previous.detection, result, response: normalized, error, round });
+        try {
+          recordProviderRun({
+            provider: name,
+            keyLabel: displayName(name),
+            model: previous.detection?.model || previous.detection?.version || name,
+            source: `${displayName(name)} CLI`,
+            operation: `council.dissent-review:${round}`,
+            outputText: output,
+            metadata: { jobId: job.id, round, demo: Boolean(job.metadata?.demo) }
+          });
+        } catch {
+          // Cost telemetry must not break the Conselho.
+        }
         recordJobEvent(job.id, "analyst.debate_round_finished", `${displayName(name)} finished debate round ${round}.`, {
           name,
           round,

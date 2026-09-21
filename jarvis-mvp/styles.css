@@ -1068,16 +1068,28 @@ h2 {
 }
 
 .council-plan-preview {
-  display: grid;
-  gap: 8px;
   padding: 10px;
   border: 1px solid rgba(82, 168, 255, .32);
   border-radius: 6px;
   background: rgba(82, 168, 255, .07);
 }
 
-.council-plan-preview > strong {
+.council-plan-preview > summary {
   color: #9ed0ff;
+}
+
+.council-disclosure > summary,
+.briefing-more > summary {
+  cursor: pointer;
+  padding: 8px 0;
+}
+
+.council-disclosure[open] > summary {
+  margin-bottom: 10px;
+}
+
+.council-plan-preview .council-plan-grid {
+  margin-top: 10px;
 }
 
 .council-plan-grid {
@@ -3416,3 +3428,63 @@ video {
     display: none;
   }
 }
+
+
+/* Cost wallet / quotas */
+.cost-wallet-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin: 12px 0; }
+.cost-wallet-card { border: 1px solid rgba(255,255,255,.12); border-radius: 12px; padding: 12px; background: rgba(0,0,0,.2); }
+.cost-wallet-card.alert-warning { border-color: #fbbf24; }
+.cost-wallet-card.alert-critical { border-color: #f87171; }
+.cost-wallet-card-top { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+.cost-wallet-percent { font-size: 1.6rem; font-weight: 700; margin: 8px 0 4px; }
+.cost-wallet-bar { height: 8px; border-radius: 999px; background: rgba(255,255,255,.08); overflow: hidden; }
+.cost-wallet-bar > span { display: block; height: 100%; background: linear-gradient(90deg, #34d399, #6366f1); }
+.cost-wallet-card.alert-warning .cost-wallet-bar > span { background: #fbbf24; }
+.cost-wallet-card.alert-critical .cost-wallet-bar > span { background: #f87171; }
+.cost-quota-form { display: grid; gap: 8px; margin: 8px 0; }
+.cost-quota-row { display: grid; grid-template-columns: 1fr 100px 120px; gap: 8px; align-items: center; }
+.cost-rates { overflow-x: auto; }
+
+
+.execution-control-panel { margin: 10px 0 14px; padding: 12px; border: 1px solid rgba(255,255,255,.12); border-radius: 12px; background: rgba(0,0,0,.18); }
+.execution-control-head { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.execution-process-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 13px; color: #9aa3c7; }
+.execution-control-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.status-chip.stale { background: #7f1d1d; color: #fecaca; }
+.status-chip.live { background: #064e3b; color: #6ee7b7; }
+
+/* Council multi-model orchestration */
+.council-orchestration {
+  display: grid;
+  gap: 0.6rem;
+  margin: 0.75rem 0;
+  padding: 0.85rem 1rem;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--border, #334) 80%, transparent);
+  background: color-mix(in srgb, var(--panel, #111827) 88%, transparent);
+}
+.council-orchestration-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 0.55rem;
+}
+.council-orch-card {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.65rem 0.75rem;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--border, #334) 70%, transparent);
+  background: color-mix(in srgb, var(--bg, #0b1220) 92%, transparent);
+}
+.council-orch-card strong { font-size: 0.92rem; }
+.council-orch-card span {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  opacity: 0.85;
+}
+.council-orch-card.phase-ready { border-color: color-mix(in srgb, #22c55e 45%, transparent); }
+.council-orch-card.phase-responded { border-color: color-mix(in srgb, #38bdf8 55%, transparent); }
+.council-orch-card.phase-running { border-color: color-mix(in srgb, #f59e0b 55%, transparent); }
+.council-orch-card.phase-failed { border-color: color-mix(in srgb, #ef4444 55%, transparent); }
+.council-orch-card.phase-unavailable { opacity: 0.55; }

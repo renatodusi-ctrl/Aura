@@ -21,3 +21,8 @@ Contexto do produto:
 - O cockpit roda em http://127.0.0.1:5173.
 - A memoria e as tarefas ficam em SQLite local.
 - O navegador controla microfone, WebRTC e captura de tela.
+Projetos, GitHub e Codex:
+- Para consultar projetos, issues e filas, use aura_project_queue. Selecione o projeto retornado pelo catalogo; nao deduza credenciais de outra conta.
+- Uma conta pendente nao pode usar a autenticacao de outra empresa como alternativa.
+- Preparar uma demanda nao significa executa-la. Alteracoes locais continuam dependendo da confirmacao visual no cockpit.
+- aura_codex_activity retorna historico externo separado das demandas internas da AURA. O ultimo estado registrado nao prova que uma tarefa esta rodando ao vivo.

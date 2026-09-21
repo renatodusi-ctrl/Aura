@@ -1,0 +1,88 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import net from "node:net";
+import { spawnSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
+
+// Isolated browser/HTTP fixture: no real credentials, providers, repositories or database.
+const root = fs.mkdtempSync(path.join(os.tmpdir(), "aura-project-ui-"));
+const app = path.resolve(import.meta.dirname, "..");
+for (const name of fs.readdirSync(app)) {
+  if (["server", "assets"].includes(name) || /\.(?:js|css|html)$/.test(name)) fs.cpSync(path.join(app, name), path.join(root, name), { recursive: true });
+}
+const projectsRoot = path.join(root, "projects");
+const accounts = [
+  { id: "pessoal", label: "Pessoal", login: "fixture-personal", repo: "Personal/Aura" },
+  { id: "fusion", label: "Fusion", login: "fixture-fusion", repo: "Fusion/project" },
+  { id: "claro", label: "Claro", login: "fixture-claro", repo: "Claro/project" }
+].map(account => ({ ...account, root: path.join(projectsRoot, account.label) }));
+for (const account of accounts) {
+  fs.mkdirSync(account.root, { recursive: true });
+  for (const args of [["init", account.root], ["-C", account.root, "remote", "add", "origin", `https://github.com/${account.repo}.git`]]) {
+    const result = spawnSync("git", args, { encoding: "utf8" });
+    if (result.status) throw new Error("Could not initialize fixture repository.");
+  }
+}
+const bin = path.join(root, "bin");
+fs.mkdirSync(bin);
+const program = path.join(bin, "cli.mjs");
+fs.writeFileSync(program, `import readline from 'node:readline';
+const [tool,...args]=process.argv.slice(2);
+if(tool==='gh'&&args[0]==='auth'&&args[1]==='token'){
+ const login=args[args.indexOf('--user')+1];
+ if(['fixture-fusion','fixture-claro'].includes(login)){console.log(login);process.exit(0);}process.exit(1);
+}
+if(tool==='codex'&&args[0]==='--version'){console.log('codex-cli fixture');process.exit(0);}
+if(tool==='codex'&&args[0]==='app-server'){
+ const rl=readline.createInterface({input:process.stdin});
+ rl.on('line',line=>{const m=JSON.parse(line);if(!m.id)return;
+ const result=m.method==='thread/list'?{data:[{id:'fixture-thread',name:'Evolucao externa do Codex',cwd:${JSON.stringify(accounts[1].root)},updatedAt:1700000000}],nextCursor:null}:m.method==='thread/turns/list'?{data:[{status:'completed'}]}:{};
+ console.log(JSON.stringify({id:m.id,result}));});
+}else{process.exit(1);}
+`);
+for (const name of ["gh", "codex", "gemini", "grok", "openrouter"]) {
+  if (process.platform === "win32") fs.writeFileSync(path.join(bin, `${name}.cmd`), `@"${process.execPath}" "${program}" ${name} %*\r\n`);
+  else fs.writeFileSync(path.join(bin, name), `#!/bin/sh\nexec "${process.execPath}" "${program}" ${name} "$@"\n`, { mode: 0o700 });
+}
+process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
+process.env.AURA_CODEX_BIN = "codex";
+for (const key of Object.keys(process.env)) if (/(?:TOKEN|API_KEY)$/.test(key)) delete process.env[key];
+const { config, ensureRuntime } = await import(pathToFileURL(path.join(root, "server/config.js")));
+config.localReadRoots = [projectsRoot];
+config.openaiApiKey = "";
+config.geminiApiKey = "";
+config.voiceProvider = "openai";
+config.host = "127.0.0.1";
+const requestedPort = Number(process.argv.find(arg => arg.startsWith("--port="))?.split("=")[1]);
+if (requestedPort) config.port = requestedPort;
+else {
+  const reserve = net.createServer();
+  await new Promise(resolve => reserve.listen(0, config.host, resolve));
+  config.port = reserve.address().port;
+  await new Promise(resolve => reserve.close(resolve));
+}
+ensureRuntime();
+fs.writeFileSync(path.join(root, "data/project-accounts.json"), JSON.stringify({ accounts }));
+const states = new Map();
+globalThis.fetch = async (url, options = {}) => {
+  const endpoint = new URL(url);
+  if (endpoint.origin !== "https://api.github.com") throw new Error("Fixture blocks external access.");
+  const login = options.headers.Authorization?.replace("Bearer ", "");
+  const account = accounts.find(item => item.login === login && item.id !== "pessoal");
+  if (!account) return new Response("{}", { status: 401 });
+  if (endpoint.pathname === "/user") return Response.json({ login });
+  const prefix = `/repos/${account.repo}`;
+  if (!endpoint.pathname.startsWith(`${prefix}/`) && endpoint.pathname !== prefix) return new Response("{}", { status: 403 });
+  if (endpoint.pathname === prefix) return Response.json({ permissions: { push: true } });
+  const issue = number => ({ number, title: `Melhoria de teste ${number}`, body: `Descricao completa da issue ${number}`, state: states.get(`${account.repo}/${number}`) || "open", html_url: `https://github.com/${account.repo}/issues/${number}`, updated_at: "2026-09-09T12:00:00Z" });
+  if (endpoint.pathname === `${prefix}/issues`) return Response.json([issue(7), issue(8)].filter(item => endpoint.searchParams.get("state") === "all" || item.state === endpoint.searchParams.get("state")));
+  const number = Number(endpoint.pathname.split("/").at(-1));
+  if (![7, 8].includes(number)) return new Response("{}", { status: 404 });
+  if (options.method === "PATCH") states.set(`${account.repo}/${number}`, JSON.parse(options.body).state);
+  return Response.json(issue(number));
+};
+const cleanup = () => { try { fs.rmSync(root, { recursive: true, force: true }); } finally { process.exit(0); } };
+process.on("SIGTERM", cleanup);
+process.on("SIGINT", cleanup);
+await import(pathToFileURL(path.join(root, "server/index.js")));

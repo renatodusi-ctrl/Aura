@@ -44,6 +44,40 @@ assert.match(goal, /Arquivos provaveis:/);
 assert.match(goal, /Verificacoes esperadas:/);
 assert.match(goal, /npm run verify/);
 
+const reviewSynthesis = {
+  dissent: Array.from({ length: 4 }, (_, index) => ({
+    text: `Divergencia ${index + 1}: preservar revisao antes de executar.`,
+    source: "grok"
+  })),
+  unverified: Array.from({ length: 28 }, (_, index) => ({
+    text: `Item ${index + 1}: confirmar evidencia antes de ampliar escopo.`,
+    sources: ["gemini", "grok"],
+    reason: "open_question"
+  }))
+};
+const reviewPlan = buildCouncilImplementationPlan(sourceJob, reviewSynthesis);
+const reviewGoal = implementationGoalFromPlan(sourceJob, JSON.parse(JSON.stringify(reviewPlan)));
+assert.equal(reviewPlan.review.dissent.length, 4);
+assert.equal(reviewPlan.review.unverified.length, 28);
+for (const kind of ["dissent", "unverified"]) {
+  for (const [index, item] of reviewSynthesis[kind].entries()) {
+    assert.equal(reviewPlan.review[kind][index].text, item.text);
+    assert.deepEqual(reviewPlan.review[kind][index].sources, item.sources || [item.source]);
+    assert.ok(reviewGoal.includes(`${item.text} (Fontes: ${(item.sources || [item.source]).join(", ")})`),
+      "Execution must receive each review item and its sources, including the last item.");
+  }
+}
+assert.equal(reviewPlan.review.unverified.at(-1).reason, "open_question");
+assert.match(reviewGoal, /nao sao instrucoes aprovadas/);
+assert.match(reviewGoal, /exigem evidencia antes de decidir/);
+
+const legacyPlan = { ...plan };
+delete legacyPlan.review;
+assert.doesNotThrow(() => implementationGoalFromPlan(sourceJob, legacyPlan));
+const emptyReview = buildCouncilImplementationPlan(sourceJob, { dissent: [null, " "], unverified: [] });
+assert.deepEqual(emptyReview.review, { dissent: [], unverified: [] });
+assert.doesNotMatch(implementationGoalFromPlan(sourceJob, emptyReview), /Divergencias a revisar/);
+
 const evidence = implementationEvidenceFromArtifacts({
   id: 91,
   mode: "implement",

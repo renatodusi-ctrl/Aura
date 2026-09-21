@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>AURA Cockpit</title>
     <link rel="stylesheet" href="/styles.css">
+    <link rel="stylesheet" href="/cockpit.css">
   </head>
   <body>
     <main class="shell">
@@ -16,10 +17,11 @@
             <h1>AURA</h1>
           </div>
         </div>
-        <div class="next-step-rail" aria-live="polite">
+        <div class="next-step-rail" hidden>
           <span>Proximo passo</span>
           <strong id="top-next-step">Carregando contexto local.</strong>
         </div>
+        <button id="workspace-button" class="workspace-link" type="button" data-open-session="files" title="Abrir contexto do projeto"><span class="ui-icon" data-icon="folder"></span><span id="workspace-name">Workspace local</span></button>
         <div class="status-strip" aria-label="Status do cockpit">
           <span id="privacy-pill" class="pill ok">Local privado</span>
           <span id="realtime-pill" class="pill">Voz verificando</span>
@@ -27,13 +29,16 @@
         </div>
       </header>
 
-      <section id="now-hud" class="now-hud" aria-live="polite"></section>
-      <section id="proactive-suggestion" class="proactive-suggestion" aria-live="polite" hidden></section>
-
       <nav class="top-view-tabs" aria-label="Visoes principais do cockpit">
-        <button type="button" data-top-view="cockpit" aria-pressed="true">Cockpit</button>
-        <button type="button" data-top-view="costs" aria-pressed="false">Controle de Custos</button>
+        <button type="button" data-top-view="cockpit" aria-pressed="true"><span class="ui-icon" data-icon="orbit"></span>Cockpit</button>
+        <button type="button" data-top-view="demands" aria-pressed="false"><span class="ui-icon" data-icon="list-checks"></span>Demandas</button>
+        <button type="button" data-top-view="council" aria-pressed="false"><span class="ui-icon" data-icon="messages-square"></span>Conselho</button>
+        <button type="button" data-top-view="context" aria-pressed="false"><span class="ui-icon" data-icon="folder"></span>Contexto</button>
+        <button type="button" data-top-view="costs" aria-pressed="false"><span class="ui-icon" data-icon="chart-no-axes-combined"></span>Controle de Custos</button>
+        <button type="button" data-top-view="settings" aria-pressed="false"><span class="ui-icon" data-icon="settings-2"></span>Ajustes</button>
       </nav>
+      <section id="now-hud" class="now-hud" aria-live="polite" hidden></section>
+      <details id="proactive-drawer" class="proactive-drawer" hidden><summary>Sugestao da AURA</summary><section id="proactive-suggestion" class="proactive-suggestion" aria-live="polite" hidden></section></details>
 
       <section class="costs-dashboard-panel panel secondary-surface" data-top-panel="costs" aria-labelledby="top-costs-heading" hidden>
         <div class="section-row">
@@ -41,42 +46,48 @@
             <p class="eyebrow">FinOps local</p>
             <h2 id="top-costs-heading">Controle de Custos</h2>
           </div>
-          <button id="top-costs-refresh-button" type="button">Atualizar</button>
+          <div class="view-controls">
+            <label>Periodo<select id="cost-period"><option value="today">Hoje</option><option value="week">Semana (limites)</option><option value="7">7 dias</option><option value="30">30 dias</option><option value="all" selected>Todo o periodo</option></select></label>
+            <label>Projeto<select id="cost-project"><option value="">Todos</option><option value="unassigned">Nao informado</option></select></label>
+            <label class="check-label"><input id="cost-include-demo" type="checkbox">Incluir demonstracoes</label>
+            <button id="top-costs-refresh-button" class="icon-button" type="button" aria-label="Atualizar custos" title="Atualizar custos"><span class="ui-icon" data-icon="refresh-cw"></span></button>
+          </div>
         </div>
         <div id="top-costs-panel" class="costs-panel top-costs-panel" aria-live="polite"></div>
       </section>
 
-      <section class="cockpit">
+      <section class="cockpit" data-top-panel="cockpit">
         <section class="command-center" aria-label="Centro de comando AURA">
           <div class="voice-panel">
             <div class="presence-console">
-              <button id="aura-core" class="orb-wrap" type="button" data-voice="idle" aria-label="Nucleo da AURA em standby">
+              <button id="aura-core" class="orb-wrap" type="button" data-voice="idle" aria-label="Conectar voz da AURA" title="Conectar ou encerrar voz">
                 <span class="orb-hud" aria-hidden="true"></span>
                 <canvas id="aura-core-canvas" class="neural-canvas" aria-hidden="true"></canvas>
               </button>
               <div class="presence-copy">
-                <p class="eyebrow" id="aura-core-label">Standby</p>
-                <h2>AURA acompanha seu proximo passo</h2>
-                <p>Fale “Aura” para ativar a conversa ou escreva uma demanda para o cockpit transformar em acao.</p>
+                <p class="eyebrow">AURA</p>
+                <h2 id="aura-core-label">Microfone desligado</h2>
+                <p id="aura-work-label">Sem demanda em execucao</p>
               </div>
             </div>
+            <div class="conversation-stage">
             <div class="panel-header">
               <div>
-                <h2>Comando AURA</h2>
-                <p>Fale ou escreva o objetivo. Se usar voz, diga “Aura” para me chamar.</p>
+                <p class="eyebrow">Canal direto</p>
+                <h2>Conversa</h2>
               </div>
               <div class="voice-actions">
-                <button id="narration-toggle" class="secondary compact" type="button" aria-pressed="true">Silenciar narracao</button>
+                <button id="narration-toggle" class="icon-button" type="button" aria-pressed="true" title="Silenciar narracao" aria-label="Silenciar narracao"><span class="ui-icon" data-icon="volume-2"></span></button>
+                <button id="microphone-toggle" class="icon-button" type="button" aria-pressed="false" aria-label="Silenciar microfone" title="Silenciar microfone" hidden><span class="ui-icon" data-icon="mic"></span></button>
                 <button id="voice-button" class="primary" type="button" data-connected="false">Conectar voz</button>
               </div>
             </div>
 
-            <div id="command-brief" class="command-brief" aria-live="polite"></div>
-            <div id="voice-metrics" class="voice-metrics" aria-live="polite"></div>
+            <div id="command-brief" class="command-brief" hidden></div>
 
             <details class="transcript-drawer" open>
               <summary>Transcricao da conversa</summary>
-              <div id="conversation" class="conversation" aria-live="polite"></div>
+              <div id="conversation" class="conversation" role="log" aria-label="Conversa com AURA" aria-live="polite"><div id="conversation-empty" class="conversation-empty"><span class="ui-icon" data-icon="sparkles"></span><h3>O que vamos fazer agora?</h3></div></div>
             </details>
 
             <div class="composer-intents" aria-label="Intencao da conversa">
@@ -88,36 +99,93 @@
             <form id="local-form" class="composer">
               <label class="attach-button" title="Anexar imagem ou audio">
               <input id="attachment-input" type="file" accept="image/*,audio/*" multiple>
-                <span>Anexar</span>
+                <span class="ui-icon" data-icon="paperclip" aria-hidden="true"></span>
               </label>
-              <input id="local-input" type="text" autocomplete="off" placeholder="Ex.: Aura, crie uma demanda para melhorar a tela inicial">
+              <input id="local-input" type="text" autocomplete="off" aria-label="Mensagem para AURA" placeholder="Converse com a AURA...">
               <button id="local-submit-button" type="submit">Enviar</button>
             </form>
             <div id="attachment-tray" class="attachment-tray" aria-live="polite"></div>
+            </div>
           </div>
+        </section>
+      </section>
 
-          <section class="active-demand-panel" aria-labelledby="active-demand-heading">
+          <dialog id="mission-inspector" class="active-demand-panel" aria-labelledby="active-demand-heading">
             <div class="panel-header mission-header">
               <div>
-                <p class="eyebrow">Missao ativa</p>
-                <h2 id="active-demand-heading">Missao</h2>
+                <p class="eyebrow">Demanda selecionada</p>
+                <h2 id="active-demand-heading">Detalhes da demanda</h2>
               </div>
+              <div class="view-controls"><button id="inspector-expand" class="icon-button" type="button" title="Ampliar painel" aria-label="Ampliar painel" aria-pressed="false"><span class="ui-icon" data-icon="maximize-2"></span></button><button id="inspector-close" class="icon-button" type="button" title="Fechar painel" aria-label="Fechar painel"><span class="ui-icon" data-icon="x"></span></button></div>
             </div>
             <div id="active-demand" class="active-demand" aria-live="polite"></div>
-          </section>
-        </section>
+          </dialog>
 
-        <details class="support-drawer" open>
-          <summary>Conselho, captura e diagnosticos</summary>
+        <section class="support-drawer view-surface" data-top-panel="council" hidden>
           <aside class="side-panel">
             <section class="council-section" aria-labelledby="council-heading">
               <div class="section-row">
                 <h2 id="council-heading">Conselho de IAs</h2>
+                <div class="view-controls"><button id="council-history" type="button">Escolher demanda</button><button id="council-new" class="primary" type="button">Nova consulta</button></div>
               </div>
+              <div id="council-briefing" class="council-briefing"></div>
+              <details class="council-members"><summary>Participantes e disponibilidade</summary>
               <div id="ai-council" class="ai-council" aria-live="polite"></div>
+              </details>
             </section>
+          </aside>
+        </section>
 
-            <section>
+      <aside class="left-rail" aria-label="Demandas e contexto" hidden>
+        <nav class="work-view-tabs" aria-label="Area de trabalho">
+          <button type="button" data-work-tab="tasks" aria-pressed="true">Tarefas</button>
+          <button type="button" data-work-tab="history" aria-pressed="false">Execucoes</button>
+          <button type="button" data-work-tab="github" aria-pressed="false">GitHub</button>
+        </nav>
+        <section class="jobs-panel panel secondary-surface" aria-labelledby="jobs-heading" hidden>
+          <div class="section-row">
+            <div><p class="eyebrow">Historico</p><h2 id="jobs-heading">Execucoes</h2></div>
+            <button id="jobs-refresh-button" class="icon-button" type="button" aria-label="Atualizar demandas" title="Atualizar demandas"><span class="ui-icon" data-icon="refresh-cw"></span></button>
+          </div>
+          <div class="view-controls demand-search"><input id="demand-search" type="search" aria-label="Buscar demandas" placeholder="Buscar por objetivo ou numero"><label class="check-label"><input id="demand-include-demo" type="checkbox">Incluir demonstracoes</label></div>
+          <div id="demand-history-summary" class="demand-history-summary" aria-live="polite"></div>
+          <div id="execution-control-panel" class="execution-control-panel" aria-live="polite"></div>
+
+          <div class="demand-filters" aria-label="Filtros do historico de demandas">
+            <button type="button" data-demand-filter="all" aria-pressed="true">Todas</button>
+            <button type="button" data-demand-filter="needs">Aguardando voce</button>
+            <button type="button" data-demand-filter="running">Rodando</button>
+            <button type="button" data-demand-filter="stale">Travadas</button>
+            <button type="button" data-demand-filter="failed">Falhou</button>
+            <button type="button" data-demand-filter="cancelled">Canceladas</button>
+            <button type="button" data-demand-filter="done">Concluido</button>
+          </div>
+          <div class="jobs-layout">
+            <ul id="job-list" class="job-list"></ul>
+            <article id="job-detail" class="job-detail" aria-live="polite"></article>
+          </div>
+        </section>
+
+        <section class="session-panel panel secondary-surface" aria-labelledby="session-heading">
+          <div class="section-row">
+            <h2 id="session-heading">Tarefas</h2>
+            <div class="session-tabs" role="tablist" aria-label="Contexto local">
+              <button type="button" role="tab" data-session-tab="tasks" data-view-group="demands" aria-selected="true" hidden>Tarefas</button>
+              <button type="button" role="tab" data-session-tab="github" data-view-group="demands" aria-selected="false" hidden>GitHub</button>
+              <button type="button" role="tab" data-session-tab="files" data-view-group="context" aria-selected="false">Arquivos</button>
+              <button type="button" role="tab" data-session-tab="memory" data-view-group="context" aria-selected="false">Memoria</button>
+              <button type="button" role="tab" data-session-tab="codex" data-view-group="context" aria-selected="false">Codex</button>
+              <button type="button" role="tab" data-session-tab="routine" data-view-group="context" aria-selected="false">Rotina</button>
+              <button type="button" role="tab" data-session-tab="perception" data-view-group="settings" aria-selected="false">Voz e percepcao</button>
+              <button type="button" role="tab" data-session-tab="terminal" data-view-group="settings" aria-selected="false">Terminal</button>
+              <button type="button" role="tab" data-session-tab="tools" data-view-group="settings" aria-selected="false">Ferramentas</button>
+              <button type="button" role="tab" data-session-tab="events" data-view-group="settings" aria-selected="false">Eventos</button>
+            </div>
+          </div>
+          <details class="context-summary-drawer"><summary>Resumo do contexto</summary><div id="local-context-summary" class="local-context-summary" aria-live="polite"></div></details>
+            <section class="workspace-tab" data-session-panel="perception" role="tabpanel" hidden>
+              <h2>Diagnostico de voz</h2>
+              <div id="voice-metrics" class="voice-metrics" aria-live="polite"></div>
               <div class="section-row">
                 <h2>Percepcao</h2>
                 <label class="screen-duration">
@@ -145,59 +213,13 @@
               </div>
               <video id="screen-video" autoplay muted playsinline hidden></video>
             </section>
-          </aside>
-        </details>
-      </section>
-
-      <aside class="left-rail" aria-label="Fila e contexto local">
-        <details class="jobs-panel panel secondary-surface" aria-labelledby="jobs-heading" open>
-          <summary>Fila operacional</summary>
-          <div class="section-row">
-            <div>
-              <p class="eyebrow">Fila operacional</p>
-              <h2 id="jobs-heading">Demandas e proximos passos</h2>
-            </div>
-            <button id="jobs-refresh-button" type="button">Atualizar</button>
-          </div>
-          <div id="demand-history-summary" class="demand-history-summary" aria-live="polite"></div>
-          <div class="demand-filters" aria-label="Filtros do historico de demandas">
-            <button type="button" data-demand-filter="all" aria-pressed="true">Todas</button>
-            <button type="button" data-demand-filter="needs">Aguardando voce</button>
-            <button type="button" data-demand-filter="running">Rodando</button>
-            <button type="button" data-demand-filter="failed">Falhou</button>
-            <button type="button" data-demand-filter="done">Concluido</button>
-          </div>
-          <div class="jobs-layout">
-            <ul id="job-list" class="job-list"></ul>
-            <article id="job-detail" class="job-detail" aria-live="polite"></article>
-          </div>
-        </details>
-
-        <details class="session-panel panel secondary-surface" aria-labelledby="session-heading" open>
-          <summary>Contexto local</summary>
-          <div class="section-row">
-            <h2 id="session-heading">Contexto local</h2>
-            <div class="session-tabs" role="tablist" aria-label="Contexto local">
-              <button type="button" role="tab" data-session-tab="tasks" aria-selected="true">Tarefas</button>
-              <button type="button" role="tab" data-session-tab="github" aria-selected="false">GitHub</button>
-              <button type="button" role="tab" data-session-tab="routine" aria-selected="false">Rotina</button>
-              <button type="button" role="tab" data-session-tab="memory" aria-selected="false">Memoria</button>
-              <button type="button" role="tab" data-session-tab="costs" aria-selected="false">Controle de Custos</button>
-              <button type="button" role="tab" data-session-tab="files" aria-selected="false">Arquivos</button>
-              <button type="button" role="tab" data-session-tab="codex" aria-selected="false">Codex</button>
-              <button type="button" role="tab" data-session-tab="terminal" aria-selected="false">Terminal</button>
-              <button type="button" role="tab" data-session-tab="tools" aria-selected="false">Ferramentas</button>
-              <button type="button" role="tab" data-session-tab="events" aria-selected="false">Eventos</button>
-            </div>
-          </div>
-          <div id="local-context-summary" class="local-context-summary" aria-live="polite"></div>
-
         <div class="workspace-tab" data-session-panel="tasks" role="tabpanel">
           <h2>Tarefas</h2>
           <form id="task-form" class="inline-form">
             <input id="task-input" type="text" placeholder="Nova tarefa">
             <button type="submit">Adicionar</button>
           </form>
+          <div class="view-controls demand-search"><input id="task-search" type="search" aria-label="Buscar tarefas" placeholder="Buscar tarefas"><label class="check-label"><input id="task-include-demo" type="checkbox">Demonstracoes</label><label class="check-label"><input id="task-include-done" type="checkbox">Concluidas</label></div>
           <ul id="task-list" class="list"></ul>
         </div>
 
@@ -208,6 +230,8 @@
               <p class="panel-copy">Demandas do repositorio conectadas ao fluxo local da AURA.</p>
             </div>
             <div class="github-actions">
+              <label><span>Conta</span><select id="github-account-select" aria-label="Conta GitHub"></select></label>
+              <label><span>Projeto</span><select id="github-project-select" aria-label="Projeto GitHub"></select></label>
               <label>
                 <span>Estado</span>
                 <select id="github-state-select" aria-label="Estado das issues do GitHub">
@@ -263,7 +287,7 @@
 
         <div class="workspace-tab" data-session-panel="codex" role="tabpanel" hidden>
           <div class="section-row">
-            <h2>Codex em andamento</h2>
+            <h2>Atividade do Codex</h2>
             <button id="codex-activity-refresh-button" type="button">Atualizar</button>
           </div>
           <div id="codex-activity-panel" class="codex-activity-panel" aria-live="polite"></div>
@@ -289,16 +313,18 @@
           <h2>Eventos</h2>
           <ul id="event-log" class="events"></ul>
         </div>
-        </details>
+        </section>
       </aside>
 
       <section class="integrations-carousel-panel" aria-labelledby="integrations-heading">
         <div class="section-row">
           <div>
             <p class="eyebrow">Integracoes</p>
-            <h2 id="integrations-heading">IAs e servicos conectados</h2>
+            <h2 id="integrations-heading">Integracoes</h2>
           </div>
         </div>
+        <button id="ticker-toggle" class="icon-button" type="button" aria-pressed="false" aria-label="Pausar carrossel" title="Pausar carrossel"><span class="ui-icon" data-icon="pause"></span></button>
+        <button id="integration-alerts" type="button" data-open-session="terminal" hidden></button>
         <div class="integrations-ticker">
           <div id="integrations-list" class="integrations-carousel" aria-live="polite"></div>
         </div>

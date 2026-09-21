@@ -1,12 +1,18 @@
 import { config } from "./config.js";
 import { spawnToolSync } from "./processTools.js";
 import { redactText } from "./redaction.js";
+import { accountById, accountGitHubFetch, accountStatus, defaultAccount, projectById } from "./projectAccounts.js";
 
 const GITHUB_HOST = "github.com";
 const ISSUE_STATES = new Set(["open", "closed", "all"]);
 
-export function githubStatus() {
-  const repo = normalizeGitHubRepo(config.githubRepo);
+export function githubStatus({ project = null } = {}) {
+  const repo = normalizeGitHubRepo(project?.repo || config.githubRepo);
+  const account = project ? accountById(project.accountId) : defaultAccount();
+  if (account) {
+    const status = accountStatus(account);
+    return { ...status, repo: project && !project.repo ? "" : repo, accountId: account.id, cliAuthenticated: status.configured, hasToken: false };
+  }
   const gh = spawnToolSync("gh", ["auth", "status", "-h", GITHUB_HOST], {
     encoding: "utf8",
     timeout: 5000,
@@ -26,14 +32,19 @@ export function githubStatus() {
   };
 }
 
-export async function listGitHubIssues({ state = "open", limit = 30 } = {}) {
-  const status = githubStatus();
+export async function listGitHubIssues({ state = "open", limit = 30, projectId = "" } = {}) {
+  const project = projectId ? await projectById(projectId) : null;
+  const status = githubStatus({ project });
   if (!status.repo) {
     throw githubError(400, "AURA_GITHUB_REPO nao esta configurado.");
   }
 
   const normalizedState = normalizeIssueState(state);
   const normalizedLimit = normalizeLimit(limit);
+  if (status.accountId) {
+    const rows = await accountGitHubFetch(accountById(status.accountId), `/repos/${status.repo}/issues?state=${normalizedState}&per_page=${normalizedLimit}`);
+    return { status, project, limit: normalizedLimit, possiblyMore: rows.length === normalizedLimit, issues: rows.filter(item => !item.pull_request).map(normalizeGitHubIssue) };
+  }
   if (status.cliAuthenticated) {
     return {
       status,
@@ -51,13 +62,19 @@ export async function listGitHubIssues({ state = "open", limit = 30 } = {}) {
   throw githubError(503, "GitHub nao configurado. Rode gh auth login ou configure GITHUB_TOKEN no .env local.");
 }
 
-export async function getGitHubIssue(number) {
-  const status = githubStatus();
+export async function getGitHubIssue(number, { projectId = "" } = {}) {
+  const project = projectId ? await projectById(projectId) : null;
+  const status = githubStatus({ project });
   if (!status.repo) {
     throw githubError(400, "AURA_GITHUB_REPO nao esta configurado.");
   }
 
   const issueNumber = normalizeIssueNumber(number);
+  if (status.accountId) {
+    const raw = await accountGitHubFetch(accountById(status.accountId), `/repos/${status.repo}/issues/${issueNumber}`);
+    if (raw.pull_request) throw githubError(400, "Este item e um pull request, nao uma issue.");
+    return { status, project, issue: normalizeGitHubIssue(raw) };
+  }
   if (status.cliAuthenticated) {
     return {
       status,
@@ -73,6 +90,18 @@ export async function getGitHubIssue(number) {
   }
 
   throw githubError(503, "GitHub nao configurado. Rode gh auth login ou configure GITHUB_TOKEN no .env local.");
+}
+
+export async function setGitHubIssueState(number, { projectId, state, confirmed = false } = {}) {
+  if (confirmed !== true) throw githubError(403, "Alterar uma issue exige confirmacao visual.");
+  if (!["open", "closed"].includes(state)) throw githubError(400, "Estado de issue invalido.");
+  const project = await projectById(projectId);
+  if (!project.repo) throw githubError(400, "Projeto sem repositorio GitHub.");
+  const issueNumber = normalizeIssueNumber(number);
+  const { issue: existing } = await getGitHubIssue(issueNumber, { projectId });
+  if (existing.state === state) return { project, issue: existing };
+  const raw = await accountGitHubFetch(accountById(project.accountId), `/repos/${project.repo}/issues/${issueNumber}`, { method: "PATCH", body: JSON.stringify({ state }) });
+  return { project, issue: normalizeGitHubIssue(raw) };
 }
 
 export function normalizeGitHubRepo(value) {
@@ -98,7 +127,7 @@ export function normalizeGitHubIssue(raw = {}) {
   const labels = Array.isArray(raw.labels)
     ? raw.labels.map((label) => typeof label === "string" ? { name: label } : { name: label.name || "" }).filter((label) => label.name)
     : [];
-  const author = typeof raw.author === "string" ? { login: raw.author } : raw.author || {};
+  const author = typeof raw.author === "string" ? { login: raw.author } : raw.author || raw.user || {};
   return {
     number: Number(raw.number),
     title: redactText(raw.title || ""),
@@ -107,7 +136,7 @@ export function normalizeGitHubIssue(raw = {}) {
     author: author.login || "",
     createdAt: raw.createdAt || raw.created_at || "",
     updatedAt: raw.updatedAt || raw.updated_at || "",
-    url: raw.url || raw.html_url || "",
+    url: raw.html_url || raw.url || "",
     body: redactText(raw.body || "")
   };
 }

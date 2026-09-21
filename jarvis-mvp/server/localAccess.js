@@ -3,6 +3,7 @@ import path from "node:path";
 import { config } from "./config.js";
 import { listJobEvents, listJobs } from "./memory.js";
 import { detectCodex } from "./codexAdapter.js";
+import { readExternalCodexActivity } from "./codexActivity.js";
 
 const MAX_DIRECTORY_ENTRIES = 200;
 const ACTIVE_STATUSES = new Set(["draft", "awaiting_confirm", "needs_input", "queued", "running"]);
@@ -46,6 +47,7 @@ export function listLocalFolder({ rootId = 0, relativePath = "." } = {}) {
 
 export async function codexActivityPayload() {
   const codex = await detectCodex();
+  const external = await readExternalCodexActivity();
   const jobs = listJobs(100)
     .filter((job) => isCodexRelatedJob(job))
     .map((job) => ({
@@ -64,6 +66,7 @@ export async function codexActivityPayload() {
 
   return {
     codex,
+    external,
     active: jobs.filter((job) => job.active),
     recent: jobs.slice(0, 12)
   };

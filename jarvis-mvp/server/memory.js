@@ -43,6 +43,54 @@ const COST_RATES_USD_PER_MILLION = {
       imageInput: 0.8,
       imageCachedInput: 0.08
     }
+  },
+  gemini: {
+    "gemini-2.5-flash": {
+      textInput: 0.3,
+      textCachedInput: 0.03,
+      textOutput: 2.5,
+      audioInput: 0.3,
+      audioCachedInput: 0.03,
+      audioOutput: 2.5,
+      imageInput: 0.3,
+      imageCachedInput: 0.03
+    }
+  },
+  grok: {
+    "grok-4": {
+      textInput: 3,
+      textCachedInput: 0.75,
+      textOutput: 15,
+      audioInput: 0,
+      audioCachedInput: 0,
+      audioOutput: 0,
+      imageInput: 0,
+      imageCachedInput: 0
+    }
+  },
+  openrouter: {
+    "openrouter/auto": {
+      textInput: 1,
+      textCachedInput: 0.1,
+      textOutput: 3,
+      audioInput: 0,
+      audioCachedInput: 0,
+      audioOutput: 0,
+      imageInput: 0,
+      imageCachedInput: 0
+    }
+  },
+  codex: {
+    "codex-mini": {
+      textInput: 1.5,
+      textCachedInput: 0.375,
+      textOutput: 6,
+      audioInput: 0,
+      audioCachedInput: 0,
+      audioOutput: 0,
+      imageInput: 0,
+      imageCachedInput: 0
+    }
   }
 };
 
@@ -124,6 +172,22 @@ export function initMemory() {
       data TEXT NOT NULL DEFAULT '{}',
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS project_issue_queue (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id TEXT NOT NULL,
+      account_id TEXT NOT NULL,
+      login TEXT NOT NULL,
+      repo TEXT NOT NULL,
+      workspace TEXT NOT NULL,
+      issue_number INTEGER NOT NULL,
+      issue_json TEXT NOT NULL,
+      task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+      job_id INTEGER REFERENCES jobs(id) ON DELETE SET NULL,
+      position INTEGER NOT NULL,
+      state TEXT NOT NULL DEFAULT 'queued' CHECK (state IN ('queued', 'paused', 'removed')),
+      UNIQUE(project_id, issue_number)
     );
 
     CREATE TABLE IF NOT EXISTS job_artifacts (
@@ -333,6 +397,69 @@ export function deleteTask(id) {
   return { deleted: result.changes > 0 };
 }
 
+export function enqueueProjectIssue(project, issue) {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const existing = db.prepare("SELECT * FROM project_issue_queue WHERE project_id = ? AND issue_number = ?").get(project.id, issue.number);
+    if (existing) {
+      db.exec("COMMIT");
+      return { task: getTask(existing.task_id), queue: projectQueueEntry(existing.id), imported: false };
+    }
+    if (issue.state !== "open") throw new Error("Somente issues abertas podem entrar na fila.");
+    const task = addTask({ title: `${project.repo} #${issue.number}: ${issue.title}` });
+    const position = db.prepare("SELECT COALESCE(MAX(position), 0) + 1 AS value FROM project_issue_queue WHERE project_id = ?").get(project.id).value;
+    const result = db.prepare(`INSERT INTO project_issue_queue (project_id, account_id, login, repo, workspace, issue_number, issue_json, task_id, position) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(project.id, project.accountId, project.login, project.repo, project.workspace, issue.number, JSON.stringify(issue), task.id, position);
+    db.exec("COMMIT");
+    return { task, queue: projectQueueEntry(result.lastInsertRowid), imported: true };
+  } catch (error) { if (db.isTransaction) db.exec("ROLLBACK"); throw error; }
+}
+
+export function projectQueueEntry(id) {
+  const row = db.prepare(`SELECT q.*, t.title, t.status AS task_status, j.status AS job_status FROM project_issue_queue q JOIN tasks t ON t.id = q.task_id LEFT JOIN jobs j ON j.id = q.job_id WHERE q.id = ?`).get(Number(id));
+  return row ? { id: row.id, projectId: row.project_id, accountId: row.account_id, login: row.login, repo: row.repo, workspace: row.workspace, issueNumber: row.issue_number, issue: JSON.parse(row.issue_json), taskId: row.task_id, jobId: row.job_id, position: row.position, state: row.state, title: row.title, taskStatus: row.task_status, jobStatus: row.job_status } : null;
+}
+
+export function taskProjectSource(taskId) {
+  const row = db.prepare("SELECT id FROM project_issue_queue WHERE task_id = ?").get(Number(taskId));
+  return row ? projectQueueEntry(row.id) : null;
+}
+
+export function refreshQueuedIssue(projectId, issue) {
+  db.prepare("UPDATE project_issue_queue SET issue_json = ? WHERE project_id = ? AND issue_number = ?").run(JSON.stringify(issue), projectId, issue.number);
+}
+
+export function listProjectQueue(projectId) {
+  return db.prepare("SELECT id FROM project_issue_queue WHERE project_id = ? ORDER BY position, id").all(projectId).map(row => projectQueueEntry(row.id));
+}
+
+export function updateProjectQueue(id, { action, jobId } = {}) {
+  const entry = projectQueueEntry(id);
+  if (!entry) throw new Error("Item da fila nao encontrado.");
+  if (jobId !== undefined) {
+    const job = getJob(jobId);
+    if (job?.metadata?.task?.id !== entry.taskId || job?.workspace !== entry.workspace) throw new Error("Demanda nao pertence a esta fila.");
+    db.prepare("UPDATE project_issue_queue SET job_id = ? WHERE id = ?").run(jobId, entry.id);
+  } else {
+    if (entry.jobStatus && !["done", "failed", "cancelled"].includes(entry.jobStatus)) throw new Error("Gerencie a demanda em andamento antes de alterar este item.");
+    if (["pause", "resume", "remove"].includes(action)) {
+      db.prepare("UPDATE project_issue_queue SET state = ? WHERE id = ?").run({ pause: "paused", resume: "queued", remove: "removed" }[action], entry.id);
+    } else if (["up", "down"].includes(action)) {
+      const rows = listProjectQueue(entry.projectId).filter(item => item.state !== "removed");
+      const index = rows.findIndex(item => item.id === entry.id);
+      const adjacent = rows[index + (action === "up" ? -1 : 1)];
+      if (adjacent) {
+        db.exec("BEGIN IMMEDIATE");
+        try {
+          db.prepare("UPDATE project_issue_queue SET position = ? WHERE id = ?").run(adjacent.position, entry.id);
+          db.prepare("UPDATE project_issue_queue SET position = ? WHERE id = ?").run(entry.position, adjacent.id);
+          db.exec("COMMIT");
+        } catch (error) { db.exec("ROLLBACK"); throw error; }
+      }
+    } else throw new Error("Acao de fila invalida.");
+  }
+  return projectQueueEntry(id);
+}
+
 export function recordToolRun(name, status, input, output) {
   db.prepare("INSERT INTO tool_runs (name, status, input, output) VALUES (?, ?, ?, ?)").run(
     name,
@@ -374,8 +501,8 @@ export function recordCostUsage({
   return getCostUsage(result.lastInsertRowid);
 }
 
-export function getCostSummary(limit = 50) {
-  const rows = db.prepare(`
+export function getCostSummary(limit = 50, { since = null, includeDemo = true, project = "" } = {}) {
+  const allRows = db.prepare(`
     SELECT
       id,
       provider,
@@ -391,6 +518,14 @@ export function getCostSummary(limit = 50) {
     ORDER BY id DESC
   `).all().map(formatCostUsage);
 
+  const sinceTime = since ? Date.parse(since) : null;
+  if (since && !Number.isFinite(sinceTime)) throw new Error("Invalid cost period.");
+  const isDemo = row => row.metadata?.demo === true || /(^|[\s:._-])(demo|e2e)([\s:._-]|$)/i.test(`${row.operation} ${row.source} ${row.metadata?.source || ""}`);
+  const projectFor = row => String(row.metadata?.workspace || row.metadata?.project || (row.metadata?.jobId ? getJob(row.metadata.jobId)?.workspace : "") || "unassigned");
+  const projects = [...new Set(allRows.map(projectFor))].sort();
+  const inPeriod = allRows.filter(row => (sinceTime === null || Date.parse(row.createdAt) >= sinceTime) && (!project || projectFor(row) === project));
+  const rows = inPeriod.filter(row => includeDemo || !isDemo(row));
+
   const recent = rows.slice(0, limit);
   const usageTotals = sumUsage(rows);
 
@@ -405,8 +540,10 @@ export function getCostSummary(limit = 50) {
 
   return {
     currency: "USD",
+    filters: { since, includeDemo, project, demoEvents: inPeriod.filter(isDemo).length },
+    projects,
     totals,
-    byProvider: costGroupsFromRows(rows, (row) => row.provider),
+    byProvider: costGroupsFromRows(rows, (row) => row.provider.trim().toLowerCase()),
     byModel: costGroupsFromRows(rows, (row) => `${row.provider} · ${row.model}`),
     byOperation: costGroupsFromRows(rows, (row) => row.operation),
     tokenBreakdown: tokenBreakdown(rows),
@@ -537,11 +674,13 @@ function costSeries(rows) {
       label: day,
       estimatedCostUsd: 0,
       tokens: 0,
-      events: 0
+      events: 0,
+      unpricedEvents: 0
     };
     current.estimatedCostUsd += Number(row.estimatedCostUsd || 0);
     current.tokens += totalTokensFromUsage(row.usage);
     current.events += 1;
+    if (row.estimatedCostUsd === null || row.estimatedCostUsd === undefined) current.unpricedEvents += 1;
     groups.set(day, current);
   }
   return Array.from(groups.values())
