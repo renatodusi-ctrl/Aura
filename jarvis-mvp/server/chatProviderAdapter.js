@@ -8,6 +8,8 @@ import { recordProviderRun } from "./costTelemetry.js";
 import { envForAnalyst, filteredToolEnv, killProcessTree, prepareToolSpawn } from "./processTools.js";
 import { redactText } from "./redaction.js";
 
+// Grok headless chat is plain text. Council calls use their own JSON schema.
+const GROK_CHAT_FORMAT = "plain";
 const CHAT_TIMEOUT_MS = Number.parseInt(process.env.AURA_CHAT_PROVIDER_TIMEOUT_MS || "", 10) || 120000;
 const CHAT_PROVIDERS = new Set(["local", "codex", "gemini", "grok", "openrouter"]);
 export function normalizeChatProvider(value = "local") {
@@ -75,6 +77,9 @@ export async function runChatProvider({ provider, model, text, providerStatus = 
     // Cost telemetry must not break written chat.
   }
 
+  if (selected === "grok" && (/^usage:\s*grok\b/im.test(reply) || result.exitCode !== 0)) {
+    throw new Error("Grok não respondeu no formato de conversa.");
+  }
   if (result.exitCode !== 0 || !reply) {
     throw new Error("Resposta de chat indisponível.");
   }
@@ -156,7 +161,7 @@ function providerConfig(provider, prompt, model) {
         "--model",
         model,
         "--output-format",
-        "plain",
+        GROK_CHAT_FORMAT,
         "--max-turns",
         process.env.AURA_GROK_MAX_TURNS || "8"
       ],

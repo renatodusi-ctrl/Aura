@@ -248,7 +248,7 @@ export async function healthCheckAnalyst(name, { bin, cwd = process.cwd(), timeo
     envForAnalyst(name),
     { jobId, name, stage: "health-check", input: HEALTH_CHECK_PROMPT }
   );
-  const output = [result.stdout, result.stderr].filter(Boolean).join("\n").trim();
+  const output = name === "grok" ? result.stdout.trim() : [result.stdout, result.stderr].filter(Boolean).join("\n").trim();
   const normalized = normalizeAnalystResponse(output);
   const usable = !result.errorCode && result.exitCode === 0 && normalized.validSchema === true;
   const reason = usable ? "" : reasonForAnalystFailure(name, result, output, normalized);
@@ -472,7 +472,7 @@ export async function runAnalysts({
       cancelled = true;
       break;
     }
-    const output = [result.stdout, result.stderr].filter(Boolean).join("\n").trim();
+    const output = name === "grok" ? result.stdout.trim() : [result.stdout, result.stderr].filter(Boolean).join("\n").trim();
     const normalized = normalizeAnalystResponse(output);
     const error = !result.errorCode && result.exitCode === 0 && normalized.validSchema
       ? null
@@ -610,7 +610,7 @@ export async function runAnalysts({
           break;
         }
 
-        const output = [result.stdout, result.stderr].filter(Boolean).join("\n").trim();
+        const output = name === "grok" ? result.stdout.trim() : [result.stdout, result.stderr].filter(Boolean).join("\n").trim();
         const normalized = normalizeAnalystResponse(output);
         const error = !result.errorCode && result.exitCode === 0 && normalized.validSchema
           ? null
@@ -908,6 +908,9 @@ function normalizedAnalystObject(parsed) {
 }
 
 function extractStructuredAnalystPayload(parsed) {
+  if (parsed.structured_output && typeof parsed.structured_output === "object") {
+    return parsed.structured_output;
+  }
   if (parsed.structuredOutput && typeof parsed.structuredOutput === "object" && !Array.isArray(parsed.structuredOutput)) {
     return parsed.structuredOutput;
   }
@@ -1174,9 +1177,9 @@ function normalizeComparable(value) {
 function isValidAnalystSchema(value) {
   return Boolean(
     value &&
-    Array.isArray(value.findings) &&
-    Array.isArray(value.risks) &&
-    (Array.isArray(value.open_questions) || Array.isArray(value.openQuestions)) &&
+    [value.findings, value.risks, value.open_questions ?? value.openQuestions].every(
+      list => Array.isArray(list) && list.every(item => typeof item === "string")
+    ) &&
     typeof value.recommendation === "string" &&
     ["low", "medium", "high"].includes(String(value.confidence || "").toLowerCase())
   );

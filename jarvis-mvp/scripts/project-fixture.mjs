@@ -33,6 +33,19 @@ if(tool==='gh'&&args[0]==='auth'&&args[1]==='token'){
  const login=args[args.indexOf('--user')+1];
  if(['fixture-fusion','fixture-claro'].includes(login)){console.log(login);process.exit(0);}process.exit(1);
 }
+if(tool==='grok'){
+ if(args[0]==='--version'){console.log('Grok fixture');process.exit(0);}
+ const format=args[args.indexOf('--output-format')+1];
+ if(format==='plain'&&args.includes('--model')&&!args.includes('--json-schema')){
+   const input=(await import('node:fs')).readFileSync(args[args.indexOf('--prompt-file')+1],'utf8');
+   if(input.includes('fixture-fail'))process.exit(7);
+   console.log('Grok plain fixture');process.exit(0);
+ }
+ if(format==='json'&&args.includes('--json-schema')){
+   console.log(JSON.stringify({structuredOutput:{findings:['Grok JSON'],risks:[],open_questions:[],recommendation:'revisar',confidence:'medium'}}));process.exit(0);
+ }
+ console.error('Invalid format');process.exit(2);
+}
 if(tool==='claude'){
  if(args[0]==='--version'){console.log('Claude fake');process.exit(0);}
  const input=(await import('node:fs')).readFileSync(0,'utf8');
@@ -73,6 +86,8 @@ for (const name of ["gh", "codex", "gemini", "grok", "openrouter", "claude"]) {
 }
 process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
 process.env.AURA_CODEX_BIN = "codex";
+process.env.AURA_GROK_BIN = "grok";
+process.env.AURA_CHAT_MODELS_GROK = "grok-fixture";
 process.env.AURA_CLAUDE_BIN = "claude";
 process.env.AURA_GEMINI_BIN = "gemini";
 process.env.AURA_OPENROUTER_BIN = "openrouter";

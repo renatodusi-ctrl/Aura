@@ -36,9 +36,12 @@ try {
   assert.equal((await request("/api/local/chat", routed)).reply, "Resposta do proxy");
   const help = await request("/api/local/chat", { ...routed, text: "fixture-help" }, 502);
   assert.doesNotMatch(help.error, /usage:/i);
+  const grokChat = { provider: "grok", model: "grok-fixture", text: "olá" };
+  assert.equal((await request("/api/local/chat", grokChat)).reply, "Grok plain fixture");
+  await request("/api/local/chat", { ...grokChat, text: "fixture-fail" }, 502);
   const review = await request("/api/jobs", { goal: "Revisar evidências", mode: "analyze", policyLevel: "read" }, 201);
   const route = '/api/jobs/' + review.job.id;
-  const consent = { gemini: true, openrouter: true };
+  const consent = { gemini: true, openrouter: true, grok: true };
   for (const context of [
     undefined, null, {}, [], { files: [], findings: [], attempted: [] },
     { findings: ["  ", "Not provided"] }, { attempted: [false] },
@@ -67,6 +70,7 @@ try {
   assert.equal(result.job.status, "done");
   assert.deepEqual(result.analysts.find(a => a.name === "openrouter").response.findings, ["router"]);
   assert.equal(result.brief, preview.brief);
+  assert.deepEqual(result.analysts.find(a => a.name === "grok").response.findings, ["Grok JSON"]);
   assert.deepEqual(result.context, context);
   const stored = await request(route);
   assert.deepEqual(stored.job.metadata.context, context);
