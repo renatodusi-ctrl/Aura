@@ -1,9 +1,15 @@
+import { scopeKey } from "./scope.js";
 import { redactObject, redactText } from "./redaction.js";
 
 const MAX_TIMELINE = 12;
 const MAX_TEXT = 280;
 
-let session = freshSession();
+const sessions = new Map();
+function sessionForScope() {
+  const key = scopeKey();
+  if (!sessions.has(key)) sessions.set(key, freshSession());
+  return sessions.get(key);
+}
 
 export function rememberJobEvent(job, eventType = "updated") {
   if (!job) {
@@ -11,8 +17,8 @@ export function rememberJobEvent(job, eventType = "updated") {
   }
 
   const safeJob = safeJobSnapshot(job);
-  session.activeJob = safeJob;
-  session.nextAction = nextActionForJob(job);
+  sessionForScope().activeJob = safeJob;
+  sessionForScope().nextAction = nextActionForJob(job);
   pushTimeline({
     type: `job.${eventType}`,
     jobId: safeJob.id,
@@ -35,8 +41,8 @@ export function rememberDecision(job, synthesis = {}) {
     updatedAt: new Date().toISOString()
   };
 
-  session.lastDecision = decision;
-  session.nextAction = job
+  sessionForScope().lastDecision = decision;
+  sessionForScope().nextAction = job
     ? "Revisar a decisao do Conselho e escolher se cria uma implementacao confirmavel."
     : "Revisar a ultima decisao do Conselho antes de continuar.";
   pushTimeline({
@@ -54,7 +60,7 @@ export function rememberPreference(text, source = "text") {
     return null;
   }
 
-  session.recentPreference = {
+  sessionForScope().recentPreference = {
     text: preference,
     source,
     updatedAt: new Date().toISOString()
@@ -72,24 +78,24 @@ export function sessionMemorySummary() {
 }
 
 export function resetSessionMemoryForTests() {
-  session = freshSession();
+  sessions.delete(scopeKey());
   return summary();
 }
 
 function summary() {
   return redactObject({
-    startedAt: session.startedAt,
+    startedAt: sessionForScope().startedAt,
     retention: {
       mode: "process-memory",
       maxTimelineItems: MAX_TIMELINE,
       clearsOnRestart: true,
       rehydrate: "explicit-only"
     },
-    activeJob: session.activeJob,
-    lastDecision: session.lastDecision,
-    recentPreference: session.recentPreference,
-    nextAction: session.nextAction,
-    timeline: session.timeline
+    activeJob: sessionForScope().activeJob,
+    lastDecision: sessionForScope().lastDecision,
+    recentPreference: sessionForScope().recentPreference,
+    nextAction: sessionForScope().nextAction,
+    timeline: sessionForScope().timeline
   });
 }
 
@@ -151,11 +157,11 @@ function normalizeItems(items) {
 }
 
 function pushTimeline(entry) {
-  session.timeline.unshift({
+  sessionForScope().timeline.unshift({
     ...redactObject(entry),
     createdAt: new Date().toISOString()
   });
-  session.timeline = session.timeline.slice(0, MAX_TIMELINE);
+  sessionForScope().timeline = sessionForScope().timeline.slice(0, MAX_TIMELINE);
 }
 
 function limit(text) {

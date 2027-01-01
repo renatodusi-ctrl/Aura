@@ -1,3 +1,4 @@
+import { withProject, currentProject } from "./scope.js";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -132,6 +133,24 @@ async function route(req, res) {
     }
   }
 
+  const projectId = req.headers["x-aura-project"];
+  if (projectId) {
+    let project;
+    try {
+      project = await projectById(projectId);
+      if (project.accountId !== req.headers["x-aura-account"] || project.login !== req.headers["x-aura-login"]) {
+        throw new Error("Conta alterada.");
+      }
+    } catch {
+      return sendJson(res, 403, { error: "Contexto inválido. Selecione o projeto e a conta novamente." });
+    }
+    return withProject(project, () => scopedRoute(req, res, url, method));
+  }
+  if (req.headers["x-aura-account"] || req.headers["x-aura-login"]) return sendJson(res, 403, { error: "Projeto obrigatório." });
+  return scopedRoute(req, res, url, method);
+}
+
+async function scopedRoute(req, res, url, method) {
   if (url.pathname === "/api/status" && method === "GET") {
     const providers = await getProviderPreflight();
     const voiceHealthStartedAtMs = Date.now();
@@ -149,11 +168,12 @@ async function route(req, res) {
       providers,
       claudeConsent: claudeConsent(),
       chatProviders: chatProviderOptions(providers),
+      workspace: currentProject()?.workspace || ROOT_DIR,
       memory: getStatus(),
       persistentMemory: persistentMemorySummary(),
       operations: {
-        jobProcesses: activeJobProcessSummary(),
-        analystProcesses: activeAnalystProcessSummary()
+        jobProcesses: scopedProcesses(activeJobProcessSummary()),
+        analystProcesses: scopedProcesses(activeAnalystProcessSummary())
       },
       sessionMemory: sessionMemorySummary(),
       tools: listTools()
@@ -291,6 +311,7 @@ async function route(req, res) {
   }
 
   const jobRoute = matchJobRoute(url.pathname);
+  if (jobRoute && !getJob(jobRoute.id)) return sendJson(res, 404, { error: "Job not found." });
   if (jobRoute && method === "PATCH" && !jobRoute.action) {
     return updateJobDraftRoute(jobRoute.id, req, res);
   }
@@ -828,9 +849,14 @@ function encodeWebSocketFrame(data, opcode = 0x1) {
 }
 
 
+function scopedProcesses(summary) {
+  const jobs = summary.jobs.filter(row => getJob(row.jobId));
+  return { jobs, total: jobs.reduce((sum, row) => sum + (row.count || 1), 0) };
+}
+
 function allJobProcesses() {
   const jobs = [...activeJobProcessSummary().jobs, ...analystProcessRows()];
-  return { total: jobs.length, jobs };
+  return scopedProcesses({ jobs });
 }
 
 function enrichJobExecutionView(job, activeProcesses) {
@@ -1472,6 +1498,8 @@ async function changeProjectQueue(id, body) {
     const entry = projectQueueEntry(id);
     if (!entry) throw httpError(404, "Item da fila nao encontrado.");
     const project = await projectById(entry.projectId);
+    if (currentProject() && currentProject().id !== project.id) throw httpError(403, "Selecione o projeto desta fila.");
+    if (!currentProject()) return withProject(project, () => changeProjectQueue(id, body));
     if (entry.accountId !== project.accountId || entry.login !== project.login || entry.repo !== project.repo) throw httpError(409, "Vinculo de conta alterado. Revise o item da fila.");
     if (body.action !== "develop") {
       return { queue: updateProjectQueue(id, { action: body.action }) };
@@ -1504,8 +1532,10 @@ async function debateSynthesizeRoute(id, req, res) {
   }
 }
 
-function resolveWorkspace(workspace = ROOT_DIR) {
-  const resolved = path.resolve(String(workspace || ROOT_DIR));
+function resolveWorkspace(workspace) {
+  const project = currentProject();
+  const resolved = path.resolve(String(workspace || project?.workspace || ROOT_DIR));
+  if (project && resolved !== project.workspace) throw httpError(403, "Pasta fora do projeto selecionado.");
   let stat;
 
   try {
@@ -2230,6 +2260,9 @@ function createDevelopmentJobFromTask(taskId, options = {}) {
     throw httpError(400, "Task already completed.");
   }
   const source = taskProjectSource(taskId);
+  if (source && (currentProject()?.id !== source.projectId || currentProject()?.login !== source.login)) {
+    throw httpError(403, "Selecione a conta e o projeto desta tarefa.");
+  }
   if (source?.state && source.state !== "queued") throw httpError(409, "Retome a tarefa na fila do projeto antes de desenvolver.");
   if (source?.issue?.state === "closed") throw httpError(409, "Esta issue ja foi fechada no GitHub.");
   if (source?.jobId && source.jobStatus && !["done", "failed", "cancelled"].includes(source.jobStatus)) {

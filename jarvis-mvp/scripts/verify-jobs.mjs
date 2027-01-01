@@ -11,6 +11,26 @@ import {
 } from "../server/memory.js";
 
 initMemory();
+await verifyScopeSwitch();
+
+async function verifyScopeSwitch() {
+  const { withProject } = await import("../server/scope.js");
+  const memory = await import("../server/memory.js");
+  const profile = { accountId: "demo", login: "first", id: "same-project", repo: "test/repo" };
+  const id = withProject(profile, () => {
+    memory.addMemory({ content: "profile one" });
+    const job = memory.createJob({ workspace: process.cwd(), goal: "previous" });
+    memory.createJobArtifact(job.id, { kind: "screen-evidence", label: "old" });
+    return job.id;
+  });
+  withProject({ ...profile, login: "second" }, () => {
+    assert.equal(memory.listMemories().length, 0);
+    assert.equal(memory.listJobs().length, 0);
+    assert.equal(memory.getJob(id), null);
+    assert.deepEqual(memory.listJobArtifacts(id), []);
+    assert.deepEqual(memory.listJobEvents(id), []);
+  });
+}
 
 const jobIds = [];
 

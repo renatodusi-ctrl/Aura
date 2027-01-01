@@ -171,6 +171,24 @@ async function init() {
   hydrateIcons();
   renderTopView();
   await loadSession();
+  state.projectCatalog = await api("/api/projects");
+  const picker = document.querySelector("#context-project");
+  const projects = state.projectCatalog.projects;
+  picker.hidden = !projects.length;
+  picker.replaceChildren(new Option("AURA local", ""), ...projects.map(project =>
+    new Option(project.accountLabel + " · " + project.name, project.id)));
+  picker.addEventListener("change", () => switchProject(picker.value));
+  const storedScope = sessionStorage.getItem("aura.scope");
+  const selected = projects.find(project => project.id === storedScope);
+  if (storedScope && !selected) {
+    sessionStorage.removeItem("aura.scope");
+    window.alert("Projeto indisponível. O cockpit abrirá o contexto local.");
+  }
+  if (selected) {
+    state.scope = selected;
+    state.githubAccountId = selected.accountId;
+    state.githubProjectId = picker.value = selected.id;
+  }
 
   state.realtime = new RealtimeClient({
     onStatus: setVoiceStatus,
@@ -208,6 +226,12 @@ async function loadSession() {
     throw new Error("Could not establish local AURA session.");
   }
   state.sessionToken = data.token;
+}
+
+function switchProject(id) {
+  // A new page also clears drafts, prior transcripts, previews and in-flight rendering.
+  sessionStorage.setItem("aura.scope", id || "");
+  location.reload();
 }
 
 function bindEvents() {
@@ -345,6 +369,10 @@ function bindEvents() {
       if (response.job?.id) {
         state.selectedJobId = response.job.id;
       }
+      if (response.project && response.job && response.project.id !== state.scope?.id) {
+        switchProject(response.project.id);
+        return;
+      }
       if (response.project) {
         state.githubAccountId = response.project.accountId;
         state.githubProjectId = response.project.id;
@@ -429,11 +457,10 @@ function bindEvents() {
   document.querySelector("#github-account-select").addEventListener("change", async event => {
     state.githubAccountId = event.target.value;
     state.githubProjectId = state.projectCatalog?.projects.find(project => project.accountId === state.githubAccountId && project.repo)?.id || "";
-    await refreshGitHubIssues();
+    switchProject(state.githubProjectId);
   });
   document.querySelector("#github-project-select").addEventListener("change", async event => {
-    state.githubProjectId = event.target.value;
-    await refreshGitHubIssues();
+    switchProject(event.target.value);
   });
   els.githubStateSelect?.addEventListener("change", async () => {
     state.githubIssueState = els.githubStateSelect.value || "open";
@@ -4257,7 +4284,7 @@ function renderGitHubIssues() {
   const accountSelect = document.querySelector("#github-account-select");
   const projectSelect = document.querySelector("#github-project-select");
   accountSelect.replaceChildren(...(state.projectCatalog?.accounts || []).map(account => new Option(`${account.label} · ${account.login}`, account.id, false, account.id === state.githubAccountId)));
-  projectSelect.replaceChildren(...(state.projectCatalog?.projects || []).filter(project => project.accountId === state.githubAccountId && project.repo).map(project => new Option(project.name, project.id, false, project.id === state.githubProjectId)));
+  projectSelect.replaceChildren(new Option("Selecionar projeto", ""), ...(state.projectCatalog?.projects || []).filter(project => project.accountId === state.githubAccountId && project.repo).map(project => new Option(project.name, project.id, false, project.id === state.githubProjectId)));
   if (!data) {
     els.githubPanel.replaceChildren(emptyParagraph("Issues do GitHub ainda nao carregadas."));
     return;
@@ -5918,6 +5945,7 @@ async function projectQueueFromRealtime(args) {
     if (!state.projectCatalog) state.projectCatalog = await api("/api/projects");
     if (!args.action || args.action === "projects") return { ok: true, ...state.projectCatalog };
     const project = state.projectCatalog.projects.find(item => item.id === args.project_id);
+    if (project && state.scope?.id !== project.id && args.action === "prepare") return { ok: false, error: "Selecione o projeto no topo do cockpit antes de preparar a demanda." };
     if (!project) return { ok: false, error: "Escolha um projeto do catalogo antes de consultar ou alterar a fila." };
     state.githubAccountId = project.accountId;
     state.githubProjectId = project.id;
@@ -6606,6 +6634,11 @@ async function api(path, options = {}) {
   const headers = {
     "X-AURA-Session": state.sessionToken
   };
+  if (state.scope && !path.startsWith("/api/projects")) {
+    headers["X-AURA-Project"] = state.scope.id;
+    headers["X-AURA-Account"] = state.scope.accountId;
+    headers["X-AURA-Login"] = state.scope.login;
+  }
   if (options.body) {
     headers["Content-Type"] = "application/json";
   }
