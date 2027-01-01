@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import {
+  claudeConsent,
   createJobArtifact,
   getJob,
   listJobArtifacts,
@@ -77,6 +78,12 @@ const DEFAULT_ANALYSTS = Object.freeze({
       "--json-schema",
       ANALYST_JSON_SCHEMA
     ]
+  },
+  claude: {
+    binEnv: "AURA_CLAUDE_BIN",
+    bin: "claude",
+    versionArgs: ["--version"],
+    args: () => readOnlyClaudeArgs()
   },
   openrouter: {
     binEnv: "AURA_OPENROUTER_BIN",
@@ -365,6 +372,9 @@ export async function runAnalysts({
   }
   assertAnalyzeJob(job);
 
+  if (consent.claude === true && !claudeConsent().enabled) {
+    throw new Error("Ative o Claude no Conselho e confirme o envio antes de consultar.");
+  }
   const selected = ANALYST_NAMES.filter((name) => consent[name] === true);
   if (!selected.length) {
     throw new Error("At least one analyst destination must be explicitly approved.");
@@ -401,10 +411,14 @@ export async function runAnalysts({
       break;
     }
 
+    const detectionStarted = Date.now();
     const detection = await detectAnalyst(name, { bin: bins[name] });
     recordJobEvent(job.id, "analyst.detected", `${displayName(name)} detection completed.`, detection);
 
     if (!detection.available) {
+      if (name === "claude") recordJobEvent(job.id, "claude.measurement", "Claude CLI", {
+        stage: "detection", durationMs: Date.now() - detectionStarted, outcome: "failure"
+      });
       analystResults.push({ name, detection, response: null, error: detection.error });
       continue;
     }
@@ -1111,6 +1125,7 @@ function displayName(name) {
   const labels = {
     gemini: "Gemini",
     grok: "Grok",
+    claude: "Claude",
     openrouter: "OpenRouter"
   };
   return labels[name] || name;
@@ -1223,6 +1238,8 @@ function captureCommand(command, args, cwd, timeoutMs = 300000, extraEnv = {}, o
     const analystName = options.name || "analyst";
     const stage = options.stage || "command";
     const safeTimeoutMs = normalizeTimeoutMs(timeoutMs);
+    const started = Date.now();
+    const claudeProtocol = analystName === "openrouter" || analystName === "claude";
 
     const finish = (result) => {
       if (settled) {
@@ -1234,12 +1251,20 @@ function captureCommand(command, args, cwd, timeoutMs = 300000, extraEnv = {}, o
       if (active && jobId) {
         unregisterActiveAnalystProcess(jobId, active);
       }
-      if (analystName === "openrouter" && options.input && !result.cancelled) {
+      if (claudeProtocol && options.input && !result.cancelled) {
         const parsed = claudeResult(result);
         result.usage = parsed.usage;
         result.stdout = parsed.reply;
         result.stderr = "";
         if (parsed.error) result.errorCode = parsed.error;
+      }
+      if (analystName === "claude" && jobId) {
+        const valid = result.exitCode === 0 && !result.errorCode && !result.cancelled && normalizeAnalystResponse(result.stdout).validSchema;
+        recordJobEvent(jobId, "claude.measurement", "Claude CLI", {
+          stage, durationMs: Date.now() - started,
+          outcome: result.cancelled ? "cancelled" : valid ? "success" : "failure",
+          exitCode: result.exitCode, usage: result.usage || null
+        });
       }
       resolve(result);
     };
@@ -1260,17 +1285,21 @@ function captureCommand(command, args, cwd, timeoutMs = 300000, extraEnv = {}, o
     }, safeTimeoutMs);
 
     try {
+      if (analystName === "claude" && !claudeConsent().enabled) {
+        finish({ exitCode: null, stdout, stderr, errorCode: "CONSENT_REVOKED" });
+        return;
+      }
       const env = filteredEnv(extraEnv);
       const prepared = prepareToolSpawn(command, args, env);
       child = spawn(prepared.command, prepared.args, {
-        cwd,
+        cwd: analystName === "claude" ? os.tmpdir() : cwd,
         env,
         ...prepared.options,
         detached: process.platform !== "win32",
         windowsHide: true
       });
       child.stdin?.on("error", () => {}); // Early CLI exit is handled on close.
-      child.stdin?.end(analystName === "openrouter" ? options.input : undefined);
+      child.stdin?.end(claudeProtocol ? options.input : undefined);
       if (jobId) {
         active = {
           child,

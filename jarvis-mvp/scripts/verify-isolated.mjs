@@ -31,7 +31,7 @@ try {
   for (const key of ["SystemRoot", "ComSpec", "PATHEXT", "ProgramFiles", "WINDIR"]) {
     if (process.env[key]) env[key] = process.env[key];
   }
-  for (const name of ["CODEX", "GEMINI", "GROK", "OPENROUTER"]) {
+  for (const name of ["CODEX", "GEMINI", "GROK", "CLAUDE", "OPENROUTER"]) {
     env[`AURA_${name}_BIN`] = path.join(temp, "disabled-" + name);
   }
   const { verifySteps } = JSON.parse(fs.readFileSync(path.join(cwd, "package.json"), "utf8"));

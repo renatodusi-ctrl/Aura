@@ -58,6 +58,10 @@ export function envForAnalyst(name) {
     ]);
   }
 
+  if (name === "claude") {
+    return copyPresentEnv(["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"]);
+  }
+
   if (name === "grok") {
     return copyPresentEnv(["GROK_API_KEY", "XAI_API_KEY"]);
   }

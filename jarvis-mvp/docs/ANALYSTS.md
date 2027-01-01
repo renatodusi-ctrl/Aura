@@ -72,3 +72,7 @@ Before the real brief is dispatched, each selected analyst must pass a short JSO
 - Analysts are instructed not to edit files, run Git, create commits, push changes, install packages or execute destructive commands.
 - Gemini, Grok and OpenRouter remain consultants. Codex is the only writer in the current architecture.
 - Running analyst processes are tracked per job. `POST /api/jobs/:id/cancel` cancels active analyst processes and kills their child process tree before the job reaches `cancelled`.
+
+## Optional Claude CLI
+
+Use **Ativar Claude** in Conselho to opt in. A timestamped SQLite record persists the decision until revoked. The server also checks the selected destinations on each request. The consent toggle does not send a brief. Claude receives the brief over stdin from a temporary working directory with built-in tools, skills, configured MCP servers and session persistence disabled. The Council shows the latest outcome and duration. Inspect `claude.measurement` events for per-call metrics.
