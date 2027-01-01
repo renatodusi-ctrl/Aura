@@ -26,13 +26,13 @@ export function providerCostRows(costs = {}) {
   for (const key of costs.keys || []) {
     const id = keyFor(key.provider);
     groups.set(id, { id, label: providerLabels[id] || key.provider, configured: key.configured,
-      source: key.source, tokens: 0, inputTokens: 0, outputTokens: 0, events: 0, unpricedEvents: 0, estimatedCostUsd: 0 });
+      source: key.source, tokens: 0, inputTokens: 0, outputTokens: 0, events: 0, unmeasuredEvents: 0, unpricedEvents: 0, estimatedCostUsd: 0 });
   }
   for (const usage of costs.byProvider || []) {
     const id = keyFor(usage.label);
     const group = groups.get(id) || { id, label: providerLabels[id] || usage.label, configured: false,
-      source: "Uso registrado", tokens: 0, inputTokens: 0, outputTokens: 0, events: 0, unpricedEvents: 0, estimatedCostUsd: 0 };
-    for (const field of ["tokens", "inputTokens", "outputTokens", "events", "unpricedEvents", "estimatedCostUsd"]) {
+      source: "Uso registrado", tokens: 0, inputTokens: 0, outputTokens: 0, events: 0, unmeasuredEvents: 0, unpricedEvents: 0, estimatedCostUsd: 0 };
+    for (const field of ["tokens", "inputTokens", "outputTokens", "events", "unmeasuredEvents", "unpricedEvents", "estimatedCostUsd"]) {
       group[field] += Number(usage[field] || 0);
     }
     groups.set(id, group);
@@ -43,7 +43,7 @@ export function providerCostRows(costs = {}) {
 export function costMeasurement(item = {}) {
   const events = Number(item.events ?? item.measuredEvents ?? 0);
   const unpriced = Number(item.unpricedEvents || 0);
-  if (!events) return { kind: "unmeasured", label: "Sem medicao", value: null };
+  if (!events || (item.unmeasuredEvents === events && unpriced === events)) return { kind: "unmeasured", label: "Sem medicao", value: null };
   if (unpriced >= events) return { kind: "unpriced", label: "Preco indisponivel", value: null };
   return { kind: unpriced ? "partial" : "estimated", label: unpriced ? "Estimativa parcial" : "Estimativa", value: Number(item.estimatedCostUsd || 0) };
 }

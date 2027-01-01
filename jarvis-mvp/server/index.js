@@ -897,6 +897,7 @@ function costDashboardPayload(options = {}) {
   const summary = getCostSummary(80, { ...options, includeDemo, since: filterSince });
   const weeklySummary = getCostSummary(500, {
     since: window.since,
+    until: window.until,
     project: options.project || "",
     includeDemo
   });
@@ -905,6 +906,7 @@ function costDashboardPayload(options = {}) {
     keyStatus("Gemini", configuredEnvName(["GEMINI_API_KEY", "GOOGLE_API_KEY"]), Boolean(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY), "Gemini CLI"),
     keyStatus("Grok", configuredEnvName(["GROK_API_KEY", "XAI_API_KEY"]), Boolean(process.env.GROK_API_KEY || process.env.XAI_API_KEY), "Grok CLI"),
     openRouterCostKeyStatus(),
+    keyStatus("Claude", "ANTHROPIC_API_KEY", Boolean(process.env.ANTHROPIC_API_KEY), "Claude CLI"),
     keyStatus("Codex", configuredEnvName(["CODEX_API_KEY", "OPENAI_API_KEY"]), Boolean(process.env.CODEX_API_KEY || process.env.OPENAI_API_KEY), "Codex CLI")
   ];
   const wallet = buildProviderWallet({

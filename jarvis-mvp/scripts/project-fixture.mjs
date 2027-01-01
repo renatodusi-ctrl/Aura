@@ -53,7 +53,7 @@ if(tool==='claude'){
  if(!args.includes('--print')||!args.includes('--tools')||args[args.indexOf('--tools')+1]!==''||!args.includes('--strict-mcp-config')||!args.includes('--no-session-persistence')||!input)process.exit(2);
  if(input.includes('fixture-claude-fail'))process.exit(1);
  const result=JSON.stringify({findings:['Claude avaliou'],risks:[],open_questions:[],recommendation:'Recomendação Claude',confidence:'high'});
- console.log(JSON.stringify({type:'result',result,usage:{input_tokens:50,output_tokens:12}}));process.exit(0);
+ console.log(JSON.stringify({type:'result',result,usage:{input_tokens:50,output_tokens:12},total_cost_usd:0.12,modelUsage:{'claude-alpha':{inputTokens:40,outputTokens:10,costUSD:0.1},'claude-beta':{inputTokens:10,outputTokens:2,costUSD:0.02}}}));process.exit(0);
 }
 if(tool==='openrouter'&&args[0]==='version'){console.log('proxy fixture');process.exit(0);}
 if(tool==='openrouter'){

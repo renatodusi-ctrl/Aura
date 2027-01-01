@@ -139,6 +139,13 @@ try {
   const metric = accepted.events.filter(event => event.type === "claude.measurement").at(-1).data;
   assert.equal(metric.outcome, "success");
   assert.ok(metric.durationMs >= 0 && metric.usage.input_tokens === 50);
+  const costs = await request("/api/costs");
+  const claudeRows = costs.byModel.filter(row => row.label.startsWith("claude · "));
+  assert.deepEqual(claudeRows.map(row => [row.label, row.tokens, row.estimatedCostUsd]),
+    [["claude · claude-alpha", 50, 0.1], ["claude · claude-beta", 12, 0.02]]);
+  const wallet = costs.wallet.find(item => item.id === "claude");
+  assert.equal(wallet.usedTokens, 62);
+  assert.equal(wallet.usedUsd, 0.12);
   const failed = await request("/api/jobs/" + (await claudeJob("fixture-claude-fail")).id + "/analysts/run", payload);
   assert.equal(failed.events.filter(event => event.type === "claude.measurement").at(-1).data.outcome, "failure");
   await request(permission, { enabled: false });

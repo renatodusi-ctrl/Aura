@@ -22,7 +22,13 @@ export function claudeResult(result) {
       }
       const reply = value.result ?? value.structured_output ?? (value.findings ? value : null);
       if (reply && result.exitCode === 0 && !result.timedOut) {
-        return { reply: typeof reply === "string" ? reply.trim() : JSON.stringify(reply), usage: value.usage };
+        return {
+          reply: typeof reply === "string" ? reply.trim() : JSON.stringify(reply),
+          usage: value.usage,
+          model: value.model,
+          modelUsage: value.modelUsage,
+          costUsd: value.total_cost_usd
+        };
       }
     } catch { /* Ignore non-JSON proxy diagnostics. */ }
   }

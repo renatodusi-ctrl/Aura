@@ -127,7 +127,7 @@ export async function runCodexAsk({
     recordProviderRun({
       provider: "codex",
       keyLabel: "Codex",
-      model: codex.version || "codex",
+      model: codex.model || "unknown",
       source: "Codex CLI",
       operation: "codex.ask",
       outputText: [result.stdout, result.stderr, lastMessage].filter(Boolean).join("\n"),
@@ -400,7 +400,7 @@ export async function runCodexImplement({
     recordProviderRun({
       provider: "codex",
       keyLabel: "Codex",
-      model: codex.version || "codex",
+      model: codex.model || "unknown",
       source: "Codex CLI",
       operation: "codex.implement",
       outputText: [result.stdout, result.stderr, typeof lastMessage === "string" ? lastMessage : ""].filter(Boolean).join("\n"),

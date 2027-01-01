@@ -521,10 +521,11 @@ export async function runAnalysts({
       recordProviderRun({
         provider: name,
         keyLabel: displayName(name),
-        model: health?.model || health?.version || name,
+        model: health?.model,
+        billing: result.billing,
         source: `${displayName(name)} CLI`,
         operation: "council.initial-analysis",
-        outputText: result.usage ? JSON.stringify({ usage: result.usage }) : output,
+        outputText: result.billing ? JSON.stringify({ usage: result.usage }) : output,
         metadata: { jobId: job.id, round: 1, demo: Boolean(job.metadata?.demo) }
       });
     } catch {
@@ -650,10 +651,11 @@ export async function runAnalysts({
           recordProviderRun({
             provider: name,
             keyLabel: displayName(name),
-            model: previous.detection?.model || previous.detection?.version || name,
+            model: previous.detection?.model,
+            billing: result.billing,
             source: `${displayName(name)} CLI`,
             operation: `council.dissent-review:${round}`,
-            outputText: result.usage ? JSON.stringify({ usage: result.usage }) : output,
+            outputText: result.billing ? JSON.stringify({ usage: result.usage }) : output,
             metadata: { jobId: job.id, round, demo: Boolean(job.metadata?.demo) }
           });
         } catch {
@@ -1274,6 +1276,7 @@ function captureCommand(command, args, cwd, timeoutMs = 300000, extraEnv = {}, o
       if (claudeProtocol && options.input && !result.cancelled) {
         const parsed = claudeResult(result);
         result.usage = parsed.usage;
+        result.billing = { model: parsed.model, modelUsage: parsed.modelUsage, costUsd: parsed.costUsd };
         result.stdout = parsed.reply;
         result.stderr = "";
         if (parsed.error) result.errorCode = parsed.error;
