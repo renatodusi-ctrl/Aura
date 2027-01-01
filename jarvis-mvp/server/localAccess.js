@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { config } from "./config.js";
+import { currentProject } from "./scope.js";
 import { listJobEvents, listJobs } from "./memory.js";
 import { detectCodex } from "./codexAdapter.js";
 import { readExternalCodexActivity } from "./codexActivity.js";
@@ -47,7 +48,9 @@ export function listLocalFolder({ rootId = 0, relativePath = "." } = {}) {
 
 export async function codexActivityPayload() {
   const codex = await detectCodex();
-  const external = await readExternalCodexActivity();
+  const external = currentProject()
+    ? { available: false, threads: [], note: "Histórico externo sem vínculo de conta disponível apenas no contexto local." }
+    : await readExternalCodexActivity();
   const jobs = listJobs(100)
     .filter((job) => isCodexRelatedJob(job))
     .map((job) => ({

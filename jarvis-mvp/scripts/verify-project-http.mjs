@@ -17,8 +17,8 @@ try {
     child.on("exit", code => { clearTimeout(timer); reject(new Error(`Fixture exited: ${code}`)); });
   });
   const { token } = await fetch(`${base}/api/session`).then(response => response.json());
-  const request = async (route, body, expected = 200) => {
-    const response = await fetch(`${base}${route}`, { method: body ? "POST" : "GET", headers: { "X-AURA-Session": token, "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  const request = async (route, body, expected = 200, project = null) => {
+    const response = await fetch(`${base}${route}`, { method: body ? "POST" : "GET", headers: { ...(project ? { "X-AURA-Account": project.accountId, "X-AURA-Login": project.login, "X-AURA-Project": project.id } : {}), "X-AURA-Session": token, "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
     const result = await response.json();
     assert.equal(response.status, expected, `${route}: ${JSON.stringify(result)}`);
     return result;
@@ -126,6 +126,23 @@ try {
   const fusion = projects.find(project => project.accountId === "fusion");
   const claro = projects.find(project => project.accountId === "claro");
   const pessoal = projects.find(project => project.accountId === "pessoal");
+  const scopedJob = async project => {
+    await request("/api/memories", { content: project.login, kind: "project" }, 201, project);
+    const { job } = await request("/api/jobs", { goal: project.login, mode: "analyze" }, 201, project);
+    assert.equal(job.workspace, project.workspace);
+    await request("/api/jobs/" + job.id + "/screen-evidence", { confirmed: true, summary: project.login }, 201, project);
+    return job;
+  };
+  const [first, second] = await Promise.all([scopedJob(fusion), scopedJob(claro)]);
+  for (const [project, own, other] of [[fusion, first, second], [claro, second, first]]) {
+    assert.deepEqual((await request("/api/jobs", null, 200, project)).jobs.map(j => j.id), [own.id]);
+    assert.deepEqual((await request("/api/memories", null, 200, project)).memories.map(m => m.content), [project.login]);
+    const detail = await request("/api/jobs/" + own.id, null, 200, project);
+    assert.ok(detail.artifacts[0].content.includes(project.login));
+    for (const suffix of ["", "/events"]) await request("/api/jobs/" + other.id + suffix, null, 404, project);
+    assert.ok(!JSON.stringify(await request("/api/status", null, 200, project)).includes(other.goal));
+    await request("/api/jobs", null, 403, { ...project, login: "invalid" });
+  }
   await request(`/api/github/issues?project=${pessoal.id}`, null, 503);
   assert.equal((await request(`/api/github/issues?project=${fusion.id}`)).status.login, "fixture-fusion");
   assert.equal((await request(`/api/github/issues?project=${claro.id}`)).status.login, "fixture-claro");
@@ -148,8 +165,8 @@ try {
   assert.equal(prepared.job.status, "awaiting_confirm");
   assert.ok(prepared.job.goal.includes("Descricao completa da issue 7"));
   assert.equal((await request(`/api/project-queue/${a.queue.id}`, { action: "develop" })).job.id, prepared.job.id);
-  await request(`/api/jobs/${prepared.job.id}/codex/implement`, { confirmed: false }, 400);
-  assert.equal((await request(`/api/jobs/${prepared.job.id}`)).job.status, "awaiting_confirm");
+  await request(`/api/jobs/${prepared.job.id}/codex/implement`, { confirmed: false }, 400, fusion);
+  assert.equal((await request(`/api/jobs/${prepared.job.id}`, null, 200, fusion)).job.status, "awaiting_confirm");
   await request("/api/github/issues/8/state", { projectId: fusion.id, state: "closed", confirmed: "false" }, 403);
   await request("/api/github/issues/8/state", { projectId: fusion.id, state: "closed", confirmed: true });
   await request(`/api/project-queue/${next.queue.id}`, { action: "develop" }, 409);

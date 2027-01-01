@@ -1,4 +1,5 @@
 import { config, ROOT_DIR } from "./config.js";
+import { currentProject } from "./scope.js";
 import { createJob, getJob, listJobArtifacts, listJobs, updateJobStatus } from "./memory.js";
 import { evaluateJobPolicy } from "./policy.js";
 import { cancelJobProcess } from "./supervisor.js";
@@ -113,7 +114,7 @@ function createJobFromVoice(intent) {
   const policy = evaluateJobPolicy(policyLevel);
   const job = createJob({
     goal: intent.goal,
-    workspace: ROOT_DIR,
+    workspace: currentProject()?.workspace || ROOT_DIR,
     mode,
     requestedBy: "voice",
     policyLevel,

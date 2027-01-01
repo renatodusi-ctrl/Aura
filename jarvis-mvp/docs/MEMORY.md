@@ -44,3 +44,9 @@ Fallback examples:
 - `guardar projeto Aura usa /Users/rdusi/Documents/Projetos/Pessoal/Aura`
 - `lembrar comprar cafe`
 - `tarefa revisar roadmap do AURA`
+
+## Isolamento no cockpit
+
+O seletor de conta e projeto abre um contexto por aba. A troca recarrega a página e encerra a sessão de voz. A API valida os cabeçalhos X-AURA-Project, X-AURA-Account e X-AURA-Login contra o catálogo local. A chave inclui conta, login, projeto e repositório. Sem cabeçalhos, a consulta usa apenas o contexto local.
+
+Na primeira inicialização, demandas vinculadas à fila são associadas ao projeto de origem. Registros antigos sem vínculo verificável continuam locais. O bloqueio de escrita permanece único por pasta. O seletor separa contextos de um operador local e não substitui autenticação multiusuário.

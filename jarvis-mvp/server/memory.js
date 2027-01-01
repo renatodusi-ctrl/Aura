@@ -1,3 +1,4 @@
+import { scopeKey } from "./scope.js";
 import { DatabaseSync } from "node:sqlite";
 import { config } from "./config.js";
 import { redactObject, redactText } from "./redaction.js";
@@ -109,6 +110,7 @@ const TOKEN_USAGE_KEYS = [
 
 export function initMemory() {
   db = new DatabaseSync(config.databasePath);
+  db.function("current_scope", () => scopeKey());
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA foreign_keys = ON;
@@ -226,6 +228,16 @@ export function initMemory() {
     CREATE INDEX IF NOT EXISTS idx_job_artifacts_job_id ON job_artifacts(job_id, id);
     CREATE INDEX IF NOT EXISTS idx_cost_usage_provider ON cost_usage(provider, model, created_at);
   `);
+  for (const table of ["memories", "jobs"]) {
+    if (!db.prepare(`PRAGMA table_info(${table})`).all().some(column => column.name === "scope")) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN scope TEXT NOT NULL DEFAULT 'local'`);
+    }
+    db.exec(`CREATE INDEX IF NOT EXISTS idx_${table}_scope ON ${table}(scope,id)`);
+  }
+  // Recover server-owned bindings only. Keep ambiguous records local.
+  db.exec(`UPDATE jobs SET scope = (
+    SELECT json_array(q.account_id,lower(q.login),q.project_id,q.repo) FROM project_issue_queue q WHERE q.job_id=jobs.id
+  ) WHERE scope='local' AND EXISTS (SELECT 1 FROM project_issue_queue q WHERE q.job_id=jobs.id)`);
 }
 
 export function claudeConsent() {
@@ -240,11 +252,11 @@ export function recordClaudeConsent(enabled) {
 }
 
 export function getStatus() {
-  const memoryCount = db.prepare("SELECT COUNT(*) AS count FROM memories").get().count;
+  const memoryCount = db.prepare("SELECT COUNT(*) AS count FROM memories WHERE scope=current_scope()").get().count;
   const openTasks = db.prepare("SELECT COUNT(*) AS count FROM tasks WHERE status = 'open'").get().count;
   const completedTasks = db.prepare("SELECT COUNT(*) AS count FROM tasks WHERE status = 'done'").get().count;
-  const jobCount = db.prepare("SELECT COUNT(*) AS count FROM jobs").get().count;
-  const runningJobs = db.prepare("SELECT COUNT(*) AS count FROM jobs WHERE status = 'running'").get().count;
+  const jobCount = db.prepare("SELECT COUNT(*) AS count FROM jobs WHERE scope=current_scope()").get().count;
+  const runningJobs = db.prepare("SELECT COUNT(*) AS count FROM jobs WHERE scope=current_scope() AND status = 'running'").get().count;
   return {
     database: config.databasePath,
     memoryCount,
@@ -258,7 +270,7 @@ export function getStatus() {
 export function listMemories(limit = 50) {
   return db.prepare(`
     SELECT id, kind, content, created_at AS createdAt, updated_at AS updatedAt
-    FROM memories
+    FROM memories WHERE scope=current_scope()
     ORDER BY id DESC
     LIMIT ?
   `).all(limit);
@@ -270,11 +282,11 @@ export function addMemory({ kind = "note", content }) {
     throw new Error("Memory content is required.");
   }
 
-  const result = db.prepare("INSERT INTO memories (kind, content) VALUES (?, ?)").run(kind, text);
+  const result = db.prepare("INSERT INTO memories (scope, kind, content) VALUES (current_scope(), ?, ?)").run(kind, text);
   return db.prepare(`
     SELECT id, kind, content, created_at AS createdAt, updated_at AS updatedAt
     FROM memories
-    WHERE id = ?
+    WHERE scope=current_scope() AND id = ?
   `).get(result.lastInsertRowid);
 }
 
@@ -282,7 +294,7 @@ export function updateMemory(id, { kind, content }) {
   const current = db.prepare(`
     SELECT id, kind, content, created_at AS createdAt, updated_at AS updatedAt
     FROM memories
-    WHERE id = ?
+    WHERE scope=current_scope() AND id = ?
   `).get(Number(id));
   if (!current) {
     throw new Error("Memory not found.");
@@ -303,17 +315,17 @@ export function updateMemory(id, { kind, content }) {
   return db.prepare(`
     SELECT id, kind, content, created_at AS createdAt, updated_at AS updatedAt
     FROM memories
-    WHERE id = ?
+    WHERE scope=current_scope() AND id = ?
   `).get(Number(id));
 }
 
 export function deleteMemory(id) {
-  const result = db.prepare("DELETE FROM memories WHERE id = ?").run(Number(id));
+  const result = db.prepare("DELETE FROM memories WHERE scope=current_scope() AND id = ?").run(Number(id));
   return { deleted: result.changes > 0 };
 }
 
 export function deleteAllMemories() {
-  const result = db.prepare("DELETE FROM memories").run();
+  const result = db.prepare("DELETE FROM memories WHERE scope=current_scope()").run();
   return { deleted: result.changes };
 }
 
@@ -326,7 +338,7 @@ export function deleteMemoriesByIds(ids) {
   try {
     let deleted = 0;
     for (const id of normalizedIds) {
-      deleted += db.prepare("DELETE FROM memories WHERE id = ?").run(id).changes;
+      deleted += db.prepare("DELETE FROM memories WHERE scope=current_scope() AND id = ?").run(id).changes;
     }
     db.exec("COMMIT");
     return { deleted };
@@ -793,10 +805,10 @@ export function createJob({
 
     const result = db.prepare(`
       INSERT INTO jobs (
-        goal, workspace, mode, status, requested_by, policy_level,
+        scope, goal, workspace, mode, status, requested_by, policy_level,
         requires_confirmation, timeout_ms, metadata
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (current_scope(), ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       normalized.goal,
       normalized.workspace,
@@ -823,7 +835,7 @@ export function createJob({
 export function listJobs(limit = 50) {
   return db.prepare(`
     SELECT ${jobSelectColumns()}
-    FROM jobs
+    FROM jobs WHERE scope=current_scope()
     ORDER BY id DESC
     LIMIT ?
   `).all(limit).map(formatJob);
@@ -833,7 +845,7 @@ export function getJob(id) {
   const job = db.prepare(`
     SELECT ${jobSelectColumns()}
     FROM jobs
-    WHERE id = ?
+    WHERE scope=current_scope() AND id = ?
   `).get(Number(id));
   return job ? formatJob(job) : null;
 }
@@ -862,7 +874,7 @@ export function listJobEvents(jobId) {
       data,
       created_at AS createdAt
     FROM job_events
-    WHERE job_id = ?
+    WHERE job_id = ? AND job_id IN (SELECT id FROM jobs WHERE scope=current_scope())
     ORDER BY id ASC
   `).all(Number(jobId)).map(formatJobEvent);
 }
@@ -977,6 +989,7 @@ export function createJobArtifact(jobId, { kind, label, content = "", metadata =
 }
 
 export function deleteJobArtifact(jobId, artifactId, { allowedKinds = [] } = {}) {
+  if (!getJob(jobId)) throw new Error("Job not found.");
   const artifact = db.prepare(`
     SELECT id, job_id AS jobId, kind, label
     FROM job_artifacts
@@ -1004,7 +1017,7 @@ export function deleteJobArtifactsByKind(kind, { ids = [] } = {}) {
   const allArtifacts = db.prepare(`
     SELECT id, job_id AS jobId, kind, label
     FROM job_artifacts
-    WHERE kind = ?
+    WHERE kind = ? AND job_id IN (SELECT id FROM jobs WHERE scope=current_scope())
   `).all(normalizedKind);
   const idSet = new Set(ids.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0));
   const artifacts = idSet.size
@@ -1042,7 +1055,7 @@ export function listJobArtifacts(jobId) {
       metadata,
       created_at AS createdAt
     FROM job_artifacts
-    WHERE job_id = ?
+    WHERE job_id = ? AND job_id IN (SELECT id FROM jobs WHERE scope=current_scope())
     ORDER BY id ASC
   `).all(Number(jobId)).map(formatJobArtifact);
 }
@@ -1186,7 +1199,8 @@ function assertWorkspaceWriterAvailable(workspace, policyLevel, excludeId = null
 
   const error = new Error(`Workspace is locked by writer job ${lockedBy.id}: ${workspace}`);
   error.code = "WORKSPACE_LOCKED";
-  error.lockedBy = lockedBy;
+  if (getJob(lockedBy.id)) error.lockedBy = lockedBy;
+  else error.message = "Área de trabalho ocupada em outro contexto.";
   throw error;
 }
 

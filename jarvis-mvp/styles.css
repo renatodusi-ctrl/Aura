@@ -3557,3 +3557,5 @@ video {
 .council-orch-card.phase-running { border-color: color-mix(in srgb, #f59e0b 55%, transparent); }
 .council-orch-card.phase-failed { border-color: color-mix(in srgb, #ef4444 55%, transparent); }
 .council-orch-card.phase-unavailable { opacity: 0.55; }
+
+#context-project { max-width: min(275px, 75vw); min-width: 0; }
