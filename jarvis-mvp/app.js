@@ -1236,8 +1236,7 @@ function renderCommandBrief() {
   const voiceProvider = state.status?.voice?.providerLabel || (state.status?.realtimeProvider === "gemini" ? "Gemini Live" : "OpenAI");
   const voiceState = state.status?.realtimeEnabled ? voiceProvider : "Texto local";
   const selected = state.selectedJob;
-  const cost = state.costs?.totals?.estimatedCostUsd || 0;
-  const tokens = state.costs?.totals?.tokens || 0;
+  const cost = displayCost(state.costs?.totals);
   const intentLabels = {
     chat: "Conversar",
     council: "Conselho",
@@ -1246,7 +1245,7 @@ function renderCommandBrief() {
   const items = [
     ["Modo", intentLabels[state.composerIntent] || "Conversar", modeHintForComposer()],
     ["Voz", voiceState, voiceMetricsDetail() || (state.status?.realtimeEnabled ? "standby por wake word" : (state.status?.voice?.fallbackReason || "fallback local"))],
-    ["Custo", formatUsd(cost), `${formatInteger(tokens)} tokens`],
+    ["Custo", cost, measuredTokens(state.costs?.totals)],
     ["Demanda", selected ? `#${selected.id}` : "Nenhuma", selected ? nextStepForJob(selected) : "pronta para uma nova missao"]
   ];
 
@@ -2736,18 +2735,18 @@ function renderMissionOverviewCards(job) {
   const waitingJobs = state.jobs.filter((item) => ["draft", "awaiting_confirm", "needs_input"].includes(item.status)).length;
   const runningJobs = state.jobs.filter((item) => ["queued", "running"].includes(item.status)).length;
   const openTasks = state.tasks.filter((task) => task.status !== "done").length;
-  const cost = state.costs?.totals?.estimatedCostUsd || 0;
+  const cost = displayCost(state.costs?.totals);
 
   const items = job ? [
     ["Status", labelForJobStatus(job.status), labelForJobMode(job.mode)],
     ["Executor", integrationForJob(job), labelForPolicy(job.policyLevel)],
     ["Proximo passo", nextStepForJob(job), `Atualizada ${formatDateTime(job.updatedAt)}`],
-    ["Custo local", formatUsd(cost), `${formatInteger(state.costs?.totals?.tokens || 0)} tokens`]
+    ["Custo local", cost, measuredTokens(state.costs?.totals)]
   ] : [
     ["Tarefas", formatInteger(openTasks), "abertas"],
     ["Demandas", formatInteger(runningJobs), "em execucao"],
     ["Aguardando", formatInteger(waitingJobs), "sua decisao"],
-    ["Custo local", formatUsd(cost), `${formatInteger(state.costs?.totals?.tokens || 0)} tokens`]
+    ["Custo local", cost, measuredTokens(state.costs?.totals)]
   ];
 
   for (const [label, value, detail] of items) {
@@ -4745,15 +4744,15 @@ function renderCostPanel(panel) {
   const heroValue = document.createElement("strong");
   heroValue.textContent = displayCost(totals);
   const heroNote = document.createElement("small");
-  heroNote.textContent = `${formatInteger(totals.tokens || 0)} tokens medidos em ${totals.measuredEvents || 0} eventos${state.costs.filters?.includeDemo ? " · Inclui demonstracoes" : ""}`;
+  heroNote.textContent = `${measuredTokens(totals)} · ${totals.measuredEvents || 0} eventos medidos · ${totals.unmeasuredEvents || 0} sem medição${state.costs.filters?.includeDemo ? " · Inclui demonstracoes" : ""}`;
   heroMain.append(heroLabel, heroValue, heroNote);
 
   const metrics = document.createElement("div");
   metrics.className = "cost-metrics compact";
   metrics.append(
-    renderCostMetricCard("Entrada", formatInteger(totals.inputTokens || 0), "tokens"),
-    renderCostMetricCard("Saida", formatInteger(totals.outputTokens || 0), "tokens"),
-    renderCostMetricCard("Cobertura de preco", totals.measuredEvents ? `${Math.round(100 * (totals.measuredEvents - totals.unpricedEvents) / totals.measuredEvents)}%` : "--", `${totals.unpricedEvents || 0} evento(s) sem preco`)
+    renderCostMetricCard("Entrada", totals.inputTokens == null ? "--" : formatInteger(totals.inputTokens), "tokens"),
+    renderCostMetricCard("Saida", totals.outputTokens == null ? "--" : formatInteger(totals.outputTokens), "tokens"),
+    renderCostMetricCard("Cobertura de preco", totals.events ? `${Math.round(100 * (totals.events - totals.unpricedEvents) / totals.events)}%` : "--", `${totals.unpricedEvents || 0} evento(s) sem preco`)
   );
   hero.append(heroMain, metrics);
 
@@ -4787,7 +4786,7 @@ function renderCostPanel(panel) {
     renderCostBarChart("Custos por modelo", state.costs.byModel || [], {
       isCost: true,
       amount: (item) => displayCost(item),
-      detail: (item) => `${formatInteger(item.tokens || 0)} tokens · ${formatInteger(item.inputTokens || 0)} in · ${formatInteger(item.outputTokens || 0)} out`,
+      detail: measuredTokens,
       value: (item) => item.estimatedCostUsd || 0
     }),
     renderCostBarChart("Tipos de token", state.costs.tokenBreakdown || [], {
@@ -4807,7 +4806,9 @@ function renderCostPanel(panel) {
   models.className = "cost-breakdown";
   const modelSection = renderCostSection("Tabela por modelo", models);
   for (const item of state.costs.byModel || []) {
-    models.append(renderCostRow(item.label, costMeasurement(item).value, `${formatInteger(item.tokens || 0)} tokens · ${formatInteger(item.inputTokens || 0)} entrada · ${formatInteger(item.outputTokens || 0)} saida · ${item.events} eventos`));
+    const detail = item.tokens == null ? "Sem medição" :
+      measuredTokens(item) + " · " + formatInteger(item.inputTokens) + " entrada · " + formatInteger(item.outputTokens) + " saída";
+    models.append(renderCostRow(item.label, costMeasurement(item).value, detail + " · " + item.events + " eventos"));
   }
   if (!models.children.length) {
     const empty = document.createElement("p");
@@ -4821,7 +4822,7 @@ function renderCostPanel(panel) {
   breakdownGrid.append(modelSection, renderCostBarChart("Serie recente", state.costs.tokenSeries || [], {
     isCost: true,
     amount: (item) => displayCost(item),
-    detail: (item) => `${formatInteger(item.tokens || 0)} tokens · ${item.events} eventos`,
+    detail: (item) => `${measuredTokens(item)} · ${item.events} eventos`,
     value: (item) => item.estimatedCostUsd || 0
   }));
 
@@ -4931,7 +4932,13 @@ function renderCostWalletCard(item) {
 
   const used = document.createElement("p");
   used.className = "hint";
-  if (item.limitKind === "tokens") {
+  if (item.limitKind === "tokens" && item.usedTokens == null) {
+    used.textContent = "Sem medição de tokens";
+  } else if (item.limitKind === "usd" && item.usedUsd == null) {
+    used.textContent = item.events ? "Preço indisponível" : "Sem medição";
+  } else if (!item.limitValue) {
+    used.textContent = (item.limitKind === "tokens" ? formatInteger(item.usedTokens) + " tokens" : formatUsd(item.usedUsd)) + " · Sem limite definido";
+  } else if (item.limitKind === "tokens") {
     used.textContent = `${formatInteger(item.usedTokens || 0)} / ${formatInteger(item.limitValue || 0)} tokens`;
   } else {
     used.textContent = `${formatUsd(item.usedUsd || 0)} / ${formatUsd(item.limitValue || 0)}`;
@@ -4939,14 +4946,14 @@ function renderCostWalletCard(item) {
 
   const note = document.createElement("p");
   note.className = "hint";
-  if (item.measurementCoverage === "configured-unmetered") {
+  if (item.alertLevel === "critical") {
+    note.textContent = "Limite semanal atingido ou ultrapassado.";
+  } else if (item.alertLevel === "warning") {
+    note.textContent = "Uso semanal atingiu 80% do limite.";
+  } else if (item.measurementCoverage === "configured-unmetered") {
     note.textContent = "Chave/CLI configurado, sem telemetria de custo nesta semana.";
   } else if (item.measurementCoverage === "unpriced") {
     note.textContent = "Eventos sem preco — nao contar como $0.";
-  } else if (item.alertLevel === "critical") {
-    note.textContent = "Limite semanal atingido ou ultrapassado.";
-  } else if (item.alertLevel === "warning") {
-    note.textContent = "Acima de 80% do limite semanal.";
   } else {
     note.textContent = item.configured ? "Monitorando." : "Credencial ausente.";
   }
@@ -4960,6 +4967,7 @@ function coverageLabel(kind) {
     case "measured": return "Medido";
     case "partial": return "Parcial";
     case "unpriced": return "Sem preco";
+    case "unmeasured":
     case "configured-unmetered": return "Sem medicao";
     default: return "Sem uso";
   }
@@ -5075,7 +5083,8 @@ function renderCostProviderCard(item) {
   const row = document.createElement("tr");
   row.dataset.provider = item.id;
   row.dataset.measurement = costMeasurement(item).kind;
-  for (const value of [item.label, item.events ? formatInteger(item.tokens) : "--", item.events ? formatInteger(item.inputTokens) : "--", item.events ? formatInteger(item.outputTokens) : "--", displayCost(item)]) {
+  const measured = item.events > item.unmeasuredEvents;
+  for (const value of [item.label, measured ? formatInteger(item.tokens) : "--", measured ? formatInteger(item.inputTokens) : "--", measured ? formatInteger(item.outputTokens) : "--", displayCost(item)]) {
     const cell = document.createElement("td");
     cell.textContent = value;
     row.append(cell);
@@ -5089,6 +5098,11 @@ function renderCostProviderCard(item) {
     row.lastElementChild.append(note);
   }
   return row;
+}
+
+function measuredTokens(item) {
+  if (item?.tokens == null || item.unmeasuredEvents === item.events) return "Sem medição";
+  return formatInteger(item.tokens) + " tokens" + (item.unmeasuredEvents ? " (parcial)" : "");
 }
 
 function displayCost(item) {
@@ -5202,7 +5216,7 @@ function renderCostEvent(event) {
   type.textContent = `${isDemoRecord(event) ? "Demonstracao · " : ""}${event.provider}:${event.operation}`;
   const message = document.createElement("span");
   const price = event.estimatedCostUsd === null || event.estimatedCostUsd === undefined ? "sem preco" : formatUsd(event.estimatedCostUsd || 0);
-  message.textContent = `${event.model} · ${price} · ${formatInteger(totalTokensFromUsage(event.usage))} tokens`;
+  message.textContent = `${event.model} · ${price} · ${totalTokensFromUsage(event.usage) ? formatInteger(totalTokensFromUsage(event.usage)) + " tokens" : "Sem medição"}`;
   main.append(type, message);
 
   const time = document.createElement("time");
@@ -5272,7 +5286,7 @@ function renderLocalContextSummary() {
     ["Memorias locais", state.memories.length],
     ["Demandas ativas", runningJobs],
     ["Aguardando voce", waitingJobs],
-    ["Custo estimado", formatUsd(state.costs?.totals?.estimatedCostUsd || 0)],
+    ["Custo estimado", displayCost(state.costs?.totals)],
     ["Percepcao", state.screenPerception ? "ativa" : "parada"],
     ["Retencao", `${state.status.jobHistoryRetentionDays} dias`]
   ];

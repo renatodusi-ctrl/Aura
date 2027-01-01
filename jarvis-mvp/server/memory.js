@@ -530,7 +530,7 @@ export function recordCostUsage({
   return getCostUsage(result.lastInsertRowid);
 }
 
-export function getCostSummary(limit = 50, { since = null, includeDemo = true, project = "" } = {}) {
+export function getCostSummary(limit = 50, { since = null, until = null, includeDemo = true, project = "" } = {}) {
   const allRows = db.prepare(`
     SELECT
       id,
@@ -547,25 +547,20 @@ export function getCostSummary(limit = 50, { since = null, includeDemo = true, p
     ORDER BY id DESC
   `).all().map(formatCostUsage);
 
+  const untilTime = until ? Date.parse(until) : null;
   const sinceTime = since ? Date.parse(since) : null;
   if (since && !Number.isFinite(sinceTime)) throw new Error("Invalid cost period.");
   const isDemo = row => row.metadata?.demo === true || /(^|[\s:._-])(demo|e2e)([\s:._-]|$)/i.test(`${row.operation} ${row.source} ${row.metadata?.source || ""}`);
   const projectFor = row => String(row.metadata?.workspace || row.metadata?.project || (row.metadata?.jobId ? getJob(row.metadata.jobId)?.workspace : "") || "unassigned");
   const projects = [...new Set(allRows.map(projectFor))].sort();
-  const inPeriod = allRows.filter(row => (sinceTime === null || Date.parse(row.createdAt) >= sinceTime) && (!project || projectFor(row) === project));
+  const inPeriod = allRows.filter(row => (untilTime === null || Date.parse(row.createdAt) < untilTime) && (sinceTime === null || Date.parse(row.createdAt) >= sinceTime) && (!project || projectFor(row) === project));
   const rows = inPeriod.filter(row => includeDemo || !isDemo(row));
 
   const recent = rows.slice(0, limit);
-  const usageTotals = sumUsage(rows);
-
-  const totals = {
-    estimatedCostUsd: sumCost(rows),
-    measuredEvents: rows.length,
-    unpricedEvents: rows.filter((row) => row.estimatedCostUsd === null || row.estimatedCostUsd === undefined).length,
-    tokens: totalTokensFromUsage(usageTotals),
-    inputTokens: inputTokensFromUsage(usageTotals),
-    outputTokens: outputTokensFromUsage(usageTotals)
+  const totals = costGroupsFromRows(rows, () => "total")[0] || {
+    events: 0, tokens: null, inputTokens: null, outputTokens: null, estimatedCostUsd: null, unpricedEvents: 0, unmeasuredEvents: 0
   };
+  totals.measuredEvents = totals.events - totals.unmeasuredEvents;
 
   return {
     currency: "USD",
@@ -573,7 +568,7 @@ export function getCostSummary(limit = 50, { since = null, includeDemo = true, p
     projects,
     totals,
     byProvider: costGroupsFromRows(rows, (row) => row.provider.trim().toLowerCase()),
-    byModel: costGroupsFromRows(rows, (row) => `${row.provider} · ${row.model}`),
+    byModel: costGroupsFromRows(rows, (row) => `${row.provider.trim().toLowerCase()} · ${row.model}`),
     byOperation: costGroupsFromRows(rows, (row) => row.operation),
     tokenBreakdown: tokenBreakdown(rows),
     tokenSeries: costSeries(rows),
@@ -644,6 +639,7 @@ function costGroupsFromRows(rows, labelForRow) {
       tokens: 0,
       inputTokens: 0,
       outputTokens: 0,
+      unmeasuredEvents: 0,
       unpricedEvents: 0
     };
     current.estimatedCostUsd += Number(row.estimatedCostUsd || 0);
@@ -651,6 +647,7 @@ function costGroupsFromRows(rows, labelForRow) {
     current.inputTokens += inputTokensFromUsage(row.usage);
     current.outputTokens += outputTokensFromUsage(row.usage);
     current.tokens += totalTokensFromUsage(row.usage);
+    if (!totalTokensFromUsage(row.usage)) current.unmeasuredEvents += 1;
     if (row.estimatedCostUsd === null || row.estimatedCostUsd === undefined) {
       current.unpricedEvents += 1;
     }
@@ -660,7 +657,8 @@ function costGroupsFromRows(rows, labelForRow) {
   return Array.from(groups.values())
     .map((group) => ({
       ...group,
-      estimatedCostUsd: Number(group.estimatedCostUsd.toFixed(8))
+      ...(group.unmeasuredEvents === group.events ? { tokens: null, inputTokens: null, outputTokens: null } : {}),
+      estimatedCostUsd: group.unpricedEvents === group.events ? null : Number(group.estimatedCostUsd.toFixed(8))
     }))
     .sort((left, right) => (
       right.estimatedCostUsd - left.estimatedCostUsd ||
@@ -672,8 +670,6 @@ function costGroupsFromRows(rows, labelForRow) {
 
 function tokenBreakdown(rows) {
   const totals = sumUsage(rows);
-  const detailedInput = totals.textInputTokens + totals.textCachedInputTokens + totals.audioInputTokens + totals.audioCachedInputTokens + totals.imageInputTokens + totals.imageCachedInputTokens;
-  const detailedOutput = totals.textOutputTokens + totals.audioOutputTokens;
   const items = [
     ["Texto entrada", totals.textInputTokens],
     ["Texto cache", totals.textCachedInputTokens],
@@ -684,10 +680,10 @@ function tokenBreakdown(rows) {
     ["Imagem entrada", totals.imageInputTokens],
     ["Imagem cache", totals.imageCachedInputTokens]
   ];
-  if (!detailedInput && totals.rawInputTokens) {
+  if (totals.rawInputTokens) {
     items.push(["Entrada bruta", totals.rawInputTokens]);
   }
-  if (!detailedOutput && totals.rawOutputTokens) {
+  if (totals.rawOutputTokens) {
     items.push(["Saida bruta", totals.rawOutputTokens]);
   }
   return items
@@ -696,24 +692,7 @@ function tokenBreakdown(rows) {
 }
 
 function costSeries(rows) {
-  const groups = new Map();
-  for (const row of rows) {
-    const day = String(row.createdAt || "").slice(0, 10) || "sem data";
-    const current = groups.get(day) || {
-      label: day,
-      estimatedCostUsd: 0,
-      tokens: 0,
-      events: 0,
-      unpricedEvents: 0
-    };
-    current.estimatedCostUsd += Number(row.estimatedCostUsd || 0);
-    current.tokens += totalTokensFromUsage(row.usage);
-    current.events += 1;
-    if (row.estimatedCostUsd === null || row.estimatedCostUsd === undefined) current.unpricedEvents += 1;
-    groups.set(day, current);
-  }
-  return Array.from(groups.values())
-    .map((item) => ({ ...item, estimatedCostUsd: Number(item.estimatedCostUsd.toFixed(8)) }))
+  return costGroupsFromRows(rows, row => String(row.createdAt || "").slice(0, 10) || "sem data")
     .sort((left, right) => left.label.localeCompare(right.label))
     .slice(-14);
 }
@@ -722,15 +701,12 @@ function sumUsage(rows) {
   const totals = Object.fromEntries(TOKEN_USAGE_KEYS.map((key) => [key, 0]));
   for (const row of rows) {
     for (const key of TOKEN_USAGE_KEYS) {
+      if (key === "rawInputTokens" && inputTokensFromUsage({ ...row.usage, rawInputTokens: 0 })) continue;
+      if (key === "rawOutputTokens" && outputTokensFromUsage({ ...row.usage, rawOutputTokens: 0 })) continue;
       totals[key] += numberFromUsage(row.usage?.[key]);
     }
   }
   return totals;
-}
-
-function sumCost(rows) {
-  const total = rows.reduce((sum, row) => sum + Number(row.estimatedCostUsd || 0), 0);
-  return Number(total.toFixed(8));
 }
 
 function totalTokensFromUsage(usage = {}) {
@@ -757,7 +733,9 @@ function outputTokensFromUsage(usage = {}) {
 
 function estimateCostUsd(provider, model, usage) {
   const rates = COST_RATES_USD_PER_MILLION[String(provider || "").toLowerCase()]?.[String(model || "")];
-  if (!rates) {
+  if (!rates || !totalTokensFromUsage(usage) ||
+      (usage.rawInputTokens && !inputTokensFromUsage({ ...usage, rawInputTokens: 0 })) ||
+      (usage.rawOutputTokens && !outputTokensFromUsage({ ...usage, rawOutputTokens: 0 }))) {
     return null;
   }
   const total =
@@ -769,7 +747,7 @@ function estimateCostUsd(provider, model, usage) {
     usage.audioOutputTokens * rates.audioOutput +
     usage.imageInputTokens * rates.imageInput +
     usage.imageCachedInputTokens * rates.imageCachedInput;
-  return Number((total / 1_000_000).toFixed(8));
+  return total > 0 ? Number((total / 1_000_000).toFixed(8)) : null;
 }
 
 function publicCostRates() {

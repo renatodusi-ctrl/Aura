@@ -69,6 +69,40 @@ try {
   assert.equal(memory.getCostSummary(1, { includeDemo: false }).totals.tokens, 30);
   assert.equal(memory.getCostSummary(80, { includeDemo: true }).byProvider.length, 2);
   assert.equal(memory.getCostSummary(80, { since: "2999-01-01T00:00:00Z" }).totals.measuredEvents, 0);
+  const { recordProviderRun } = await import(pathToFileURL(path.join(temporary, "server/costTelemetry.js")));
+  recordProviderRun({ provider: "grok", metadata: { project: "cli" }, outputText: JSON.stringify({
+    modelUsage: { "synthetic-grok": { inputTokens: 5, cacheReadInputTokens: 4, outputTokens: 1, costUSD: 0.03 } }
+  }) });
+  recordProviderRun({ provider: "gemini", metadata: { project: "cli" }, outputText: JSON.stringify({
+    stats: { models: { "synthetic-gemini": { tokens: { prompt: 10, cached: 3, candidates: 4, thoughts: 2 } } } }
+  }) });
+  const cli = memory.getCostSummary(80, { project: "cli" });
+  assert.equal(cli.totals.tokens, 26);
+  assert.equal(cli.totals.estimatedCostUsd, 0.03);
+  assert.equal(cli.byModel.length, 2);
+  const metadata = { project: "weekly" };
+  const provider = "gemini";
+  const model = "gemini-2.5-flash";
+  memory.recordCostUsage({ provider, model, metadata, usage: { textInputTokens: 800 } });
+  memory.recordCostUsage({ provider, model: "no-price", metadata, usage: { rawInputTokens: 10 } });
+  memory.recordCostUsage({ provider: "openai", model: "gpt-realtime-2.1", metadata });
+  const summary = memory.getCostSummary(80, { project: "weekly" });
+  assert.equal(summary.totals.tokens, 810);
+  assert.equal(summary.totals.unmeasuredEvents, 1);
+  assert.equal(summary.totals.measuredEvents, 2);
+  assert.equal(summary.totals.estimatedCostUsd, 0.00024);
+  const unmeasured = summary.byModel.find(row => row.label.includes("gpt-realtime"));
+  assert.equal(unmeasured.tokens, null);
+  assert.equal(unmeasured.estimatedCostUsd, null);
+  assert.equal(summary.byModel.find(row => row.label.includes("no-price")).estimatedCostUsd, null);
+  const { buildProviderWallet, defaultQuotaConfig, weekWindow } = await import(pathToFileURL(path.join(temporary, "server/costQuotas.js")));
+  const quotaConfig = defaultQuotaConfig();
+  quotaConfig.providers.gemini.limitValue = 1000;
+  const weekly = now => buildProviderWallet({ quotaConfig, byProvider:
+    memory.getCostSummary(80, { project: "weekly", ...weekWindow(now) }).byProvider
+  }).find(item => item.id === provider);
+  assert.equal(weekly(new Date()).alertLevel, "warning");
+  assert.equal(weekly(weekWindow().until).alertLevel, "none");
   assert.throws(() => memory.getCostSummary(80, { since: "invalid" }), /Invalid cost period/);
 } finally {
   fs.rmSync(temporary, { recursive: true, force: true });

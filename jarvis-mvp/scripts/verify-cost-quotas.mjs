@@ -56,7 +56,19 @@ assert.equal(openai.measurementCoverage, "measured");
 assert.equal(gemini.percentUsed, 90);
 assert.equal(gemini.measurementCoverage, "unpriced");
 assert.equal(grok.measurementCoverage, "configured-unmetered");
-assert.equal(wallet.length, 5);
+assert.equal(wallet.length, 6);
+assert.equal(gemini.usedUsd, null);
+assert.equal(grok.percentUsed, null);
+for (const [tokens, level] of [[799, "ok"], [800, "warning"], [999, "warning"], [1000, "critical"]]) {
+  const item = buildProviderWallet({ quotaConfig: quotas, byProvider: [
+    { label: "gemini", tokens, events: 1, unpricedEvents: 1 }
+  ] }).find(row => row.id === "gemini");
+  assert.equal(item.alertLevel, level);
+}
+const before = weekWindow(new Date("2026-09-27T23:59:59"), 1);
+const after = weekWindow(new Date("2026-09-28T00:00:00"), 1);
+assert.equal(before.until, after.since);
+assert.equal(after.since, new Date("2026-09-28T00:00:00").toISOString());
 
 const over = buildProviderWallet({
   quotaConfig: quotas,

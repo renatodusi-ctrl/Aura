@@ -24,26 +24,50 @@ export function recordProviderRun({
   source,
   operation,
   outputText = "",
+  billing,
   metadata = {}
 }) {
   const extracted = extractUsageFromCliOutput(outputText);
-  const usage = extracted.usage;
-  const resolvedModel = model && model !== "unknown" ? model : (extracted.model || "unknown");
-  const measured = hasMeasuredUsage(usage);
-  return recordCostUsage({
-    provider,
-    keyLabel: keyLabel || provider,
-    model: resolvedModel,
-    source,
-    operation,
-    usage: measured ? usage : emptyUsage(),
-    estimatedCostUsd: measured ? undefined : null,
-    metadata: {
-      ...metadata,
-      telemetry: measured ? "cli-usage" : "cli-unmetered",
-      parsedModel: extracted.model || null
-    }
-  });
+  // Read billing only from a structured CLI envelope, never from quoted text.
+  const envelope = provider === "grok" || provider === "gemini" ? tryParseJsonObject(outputText) : null;
+  if (provider === "grok" && envelope?.modelUsage) {
+    billing = { modelUsage: envelope.modelUsage, costUsd: envelope.total_cost_usd };
+  }
+  if (provider === "gemini" && envelope?.stats?.models) {
+    billing = { modelUsage: Object.fromEntries(Object.entries(envelope.stats.models).map(([id, stats]) => {
+      const tokens = stats.tokens || {};
+      const input = numberFrom(tokens.prompt, tokens.input);
+      const cached = Math.min(input, numberFrom(tokens.cached));
+      return [id, { inputTokens: input - cached, cacheReadInputTokens: cached,
+        outputTokens: numberFrom(tokens.candidates) + numberFrom(tokens.thoughts) }];
+    })) };
+  }
+  const entries = Object.entries(billing?.modelUsage || {});
+  function record(resolvedModel, usage, cost) {
+    const measured = hasMeasuredUsage(usage);
+    return recordCostUsage({
+      provider,
+      keyLabel: keyLabel || provider,
+      model: resolvedModel,
+      source,
+      operation,
+      usage: measured ? usage : emptyUsage(),
+      estimatedCostUsd: Number.isFinite(cost) && cost >= 0 ? cost : undefined,
+      metadata: {
+        ...metadata,
+        telemetry: measured ? "cli-usage" : "cli-unmetered",
+        parsedModel: extracted.model || null
+      }
+    });
+  }
+  // Never duplicate the cost of an entire call across its component models.
+  if (entries.length) {
+    return entries.map(([id, entry]) => record(id,
+      usageFromUnknown(entry) || (entries.length === 1 ? extracted.usage : emptyUsage()),
+      entry?.costUSD ?? (entries.length === 1 ? billing.costUsd : undefined)
+    ));
+  }
+  return record(billing?.model || extracted.model || model, extracted.usage, billing?.costUsd);
 }
 
 function emptyUsage() {
@@ -87,15 +111,18 @@ function usageFromUnknown(value) {
   const cached = numberFrom(
     usageNode.cached_input_tokens,
     usageNode.cachedInputTokens,
-    usageNode.textCachedInputTokens
+    usageNode.textCachedInputTokens,
+    usageNode.cache_read_input_tokens,
+    usageNode.cacheReadInputTokens
   );
-  if (!input && !output && !cached) return null;
+  const created = numberFrom(usageNode.cache_creation_input_tokens, usageNode.cacheCreationInputTokens);
+  if (!input && !output && !cached && !created) return null;
   return {
     ...emptyUsage(),
-    textInputTokens: input,
+    textInputTokens: Math.max(0, input - (usageNode.cached_input_tokens != null ? cached : 0)) + created,
     textCachedInputTokens: cached,
     textOutputTokens: output,
-    rawInputTokens: input,
+    rawInputTokens: input + created + (usageNode.cached_input_tokens != null ? 0 : cached),
     rawOutputTokens: output
   };
 }

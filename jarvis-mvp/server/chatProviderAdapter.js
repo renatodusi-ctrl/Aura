@@ -72,7 +72,8 @@ export async function runChatProvider({ provider, model, text, providerStatus = 
       model: selectedModel,
       source: `${config.label} chat`,
       operation: "chat.reply",
-      outputText: rawOutput,
+      outputText: routed ? JSON.stringify({ usage: routed.usage }) : result.stdout,
+      billing: routed,
       metadata: {
         source: "written-chat",
         provider: selected,
