@@ -63,7 +63,7 @@ export function envForAnalyst(name) {
   }
 
   if (name === "openrouter") {
-    return copyPresentEnv(["OPENROUTER_API_KEY", "OPENROUTE_API_KEY"]);
+    return { ...copyPresentEnv(["OPENROUTER_API_KEY", "OPENROUTE_API_KEY"]), CLAUDE_CODE_MAX_RETRIES: "0" };
   }
 
   return {};

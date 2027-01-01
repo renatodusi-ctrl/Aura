@@ -1,3 +1,4 @@
+import { claudeResult, readOnlyClaudeArgs } from "../server/claudeProtocol.js";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -50,3 +51,9 @@ assert.match(app, /renderChatModelSelect/);
 assert.match(app, /await refreshAll\(\);/);
 
 console.log("verify-chat-provider-selection: ok");
+
+assert.throws(() => readOnlyClaudeArgs("model with spaces"));
+assert.equal(claudeResult({ exitCode: 0, stdout: "Usage: openrouter [command]" }).error, "CLI_HELP");
+assert.equal(claudeResult({ exitCode: 2, stdout: '{"result":"no"}', stderr: "error" }).error, "CLI_EXIT");
+assert.equal(claudeResult({ exitCode: 0, stdout: '{"result":"no","is_error":true}' }).error, "INVALID_RESULT");
+assert.equal(claudeResult({ exitCode: 1, stdout: '{"type":"result","is_error":true,"result":"API Error: 401"}' }).error, "AUTH_401");
