@@ -18,6 +18,7 @@ const jobIds = [];
 const tempDirs = [];
 let serverProcess;
 
+const hangingAnalyst = createHangingAnalyst("gemini");
 initMemory();
 
 async function startServer() {
@@ -25,6 +26,7 @@ async function startServer() {
     cwd: root,
     env: {
       ...process.env,
+      AURA_GEMINI_BIN: hangingAnalyst,
       HOST: host,
       PORT: String(port)
     },
@@ -339,7 +341,7 @@ try {
   assert.ok(Array.isArray(skipped.data.events));
   assert.ok(Array.isArray(skipped.data.artifacts));
 
-  const hangingAnalyst = createHangingAnalyst("gemini");
+
   const analystCancelJob = await request("/api/jobs", {
     method: "POST",
     headers,
@@ -359,7 +361,6 @@ try {
     body: {
       context: { attempted: ["Teste de recuperação após indisponibilidade do provedor."] },
       consent: { gemini: true },
-      bins: { gemini: hangingAnalyst },
       timeoutMs: 5000
     }
   });
@@ -373,6 +374,7 @@ try {
   assert.equal(analystCancelled.data.job.status, "cancelled");
 
   const badGemini = createBadHealthAnalyst("gemini");
+  fs.copyFileSync(badGemini, hangingAnalyst);
   const circuitJob = await request("/api/jobs", {
     method: "POST",
     headers,
@@ -392,7 +394,6 @@ try {
     body: {
       context: { attempted: ["Teste de recuperação após indisponibilidade do provedor."] },
       consent: { gemini: true },
-      bins: { gemini: badGemini },
       timeoutMs: 3000
     }
   });
@@ -521,6 +522,10 @@ try {
 }
 
 async function request(pathname, options = {}) {
+  if (pathname.endsWith("/analysts/run")) {
+    const { data } = await request(pathname.replace(/run$/, "preview"), options);
+    options.body.approvals = { gemini: data.previews[0].id };
+  }
   const response = await fetch(`${base}${pathname}`, {
     method: options.method || "GET",
     headers: options.headers,

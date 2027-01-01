@@ -92,7 +92,7 @@ const DEFAULT_ANALYSTS = Object.freeze({
   }
 });
 
-const ANALYST_NAMES = Object.freeze(Object.keys(DEFAULT_ANALYSTS));
+export const ANALYST_NAMES = Object.freeze(Object.keys(DEFAULT_ANALYSTS));
 const activeAnalystProcesses = new Map();
 const analystCircuits = new Map();
 
@@ -138,11 +138,7 @@ function formatEvidenceBrief(job, { files, findings, attempted }, fileEvidence, 
   return [
     "# AURA Evidence Brief",
     "",
-    `Job: #${job.id}`,
     `Objective: ${job.goal}`,
-    `Workspace: ${job.workspace}`,
-    `Mode: ${job.mode}`,
-    `Policy: ${job.policyLevel}`,
     "",
     "## Constraints",
     ...constraints.map((item) => `- ${item}`),
@@ -374,7 +370,8 @@ export async function runAnalysts({
   bins = {},
   timeoutMs,
   debateRounds = 1,
-  progressiveDebate = false
+  progressiveDebate = false,
+  authorize
 }) {
   const job = getJob(jobId);
   if (!job) {
@@ -391,6 +388,7 @@ export async function runAnalysts({
   }
 
   const { brief, context: evidence } = prepareAnalystEvidence(job, context);
+  authorize?.(selected, brief);
   createJobArtifact(job.id, {
     kind: "evidence-brief",
     label: "Evidence brief",
@@ -948,7 +946,7 @@ function assertAnalyzeJob(job) {
   }
 }
 
-function buildAnalystPrompt(name, brief) {
+export function buildAnalystPrompt(name, brief) {
   return [
     `You are ${displayName(name)} running as an external AURA analyst.`,
     "Operate as a read-only reviewer.",

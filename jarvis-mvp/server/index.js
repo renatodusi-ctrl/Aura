@@ -1,3 +1,4 @@
+import { issuePreview, requireApproval } from "./dispatch.js";
 import { withProject, currentProject } from "./scope.js";
 import fs from "node:fs";
 import http from "node:http";
@@ -51,7 +52,7 @@ import { detectCodex, runCodexAsk, runCodexImplement } from "./codexAdapter.js";
 import {
   activeAnalystProcessSummary,
   analystCircuitState,
-  prepareAnalystEvidence,
+  prepareAnalystEvidence, buildAnalystPrompt, ANALYST_NAMES,
   cancelAnalystJobProcess, analystProcessRows, stopJobAnalysts,
   resetAnalystCircuit,
   runAnalysts
@@ -68,7 +69,7 @@ import { codexActivityPayload, listLocalFolder, localRootsPayload } from "./loca
 import { mappedAccounts, projectCatalog, projectById, projectExecutionEnv } from "./projectAccounts.js";
 import { projectQueueTool, geminiProjectQueueTool } from "./projectVoiceTools.js";
 import { buildProviderWallet, loadQuotaConfig, saveQuotaConfig, weekWindow } from "./costQuotas.js"
-import { ChatError, chatProviderOptions, normalizeChatProvider, runChatProvider } from "./chatProviderAdapter.js";
+import { buildChatPrompt, normalizeChatModel, ChatError, chatProviderOptions, normalizeChatProvider, runChatProvider } from "./chatProviderAdapter.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -458,7 +459,7 @@ async function scopedRoute(req, res, url, method) {
     return sendJson(res, 200, { quotas, window: weekWindow(new Date(), quotas.resetWeekday), costs: costDashboardPayload() });
   }
 
-  if (url.pathname === "/api/local/chat" && method === "POST") {
+  if (["/api/local/chat", "/api/local/chat/preview"].includes(url.pathname) && method === "POST") {
     const body = await readJson(req);
     if (body.provider && body.provider !== "local") {
       if (process.env.AURA_ENABLE_EXTERNAL_CHAT !== "1") {
@@ -471,11 +472,23 @@ async function scopedRoute(req, res, url, method) {
         return sendJson(res, 400, { error: "Anexo não processado. O chat externo aceita apenas texto." });
       }
       try {
-        return sendJson(res, 200, await localChat(body));
+        const provider = normalizeChatProvider(body.provider);
+        const model = normalizeChatModel(provider, body.model);
+        const text = String(body.text || "").trim();
+        if (!text) return sendJson(res, 400, { error: "Informe a mensagem." });
+        const content = buildChatPrompt({ provider, model, text });
+        const payload = { model, content };
+        if (url.pathname.endsWith("/preview")) {
+          return sendJson(res, 200, { ...issuePreview("chat", provider, payload), ...payload });
+        }
+        requireApproval("chat", provider, payload, body.approvals);
+        return sendJson(res, 200, await localChat({ provider, model, text }));
       } catch (error) {
+        if (error.statusCode === 403) return sendJson(res, 403, { error: error.message });
         return sendJson(res, 502, { error: error instanceof ChatError ? error.message : "Falha ao consultar a IA selecionada. Nenhum outro provedor foi acionado." });
       }
     }
+    if (url.pathname.endsWith("/preview")) return sendJson(res, 400, { error: "Escolha um destino externo." });
     return sendJson(res, 200, await localChat(body));
   }
 
@@ -1368,7 +1381,14 @@ async function analystPreviewRoute(id, req, res) {
       return sendJson(res, 404, { error: "Job not found." });
     }
     const body = await readJson(req);
-    return sendJson(res, 200, prepareAnalystEvidence(job, body.context));
+    const preview = prepareAnalystEvidence(job, body.context);
+    const rounds = normalizeAnalystBudget(body.budget, { synthesize: body.synthesize === true }).maxRounds;
+    const destinations = ANALYST_NAMES.filter(name => body.consent?.[name] === true);
+    const previews = destinations.map(name => {
+      const content = buildAnalystPrompt(name, preview.brief);
+      return { ...issuePreview("council", name, { id, content, rounds }), content, rounds };
+    });
+    return sendJson(res, 200, { ...preview, previews });
   } catch (error) {
     return sendJson(res, 400, { error: error.message || "Could not build analyst preview." });
   }
@@ -1382,7 +1402,12 @@ async function analystsRunRoute(id, req, res) {
       jobId: id,
       context: body.context,
       consent: body.consent || {},
-      bins: { ...body.bins, claude: undefined },
+      authorize: (destinations, brief) => {
+        for (const name of destinations) {
+          const content = buildAnalystPrompt(name, brief);
+          requireApproval("council", name, { id, content, rounds: budget.maxRounds }, body.approvals);
+        }
+      },
       timeoutMs: body.timeoutMs,
       debateRounds: budget.maxRounds,
       progressiveDebate: budget.progressive === true
@@ -1402,7 +1427,7 @@ async function analystsRunRoute(id, req, res) {
     rememberJobEvent(output.job, output.job.status === "done" ? "completed" : "reviewed");
     return sendJson(res, output.job.status === "failed" ? 503 : 200, responseForCommandOutput(output));
   } catch (error) {
-    return sendJson(res, 400, { error: error.message || "Could not run analysts." });
+    return sendJson(res, error.statusCode || 400, { error: error.message || "Could not run analysts." });
   }
 }
 

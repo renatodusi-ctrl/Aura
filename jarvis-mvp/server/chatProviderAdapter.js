@@ -189,7 +189,7 @@ function providerConfig(provider, prompt, model) {
   throw new Error(`Provider de conversa desconhecido: ${provider}.`);
 }
 
-function buildChatPrompt({ provider, model, text }) {
+export function buildChatPrompt({ provider, model, text }) {
   const lines = [
     "Voce e AURA, um assistente pessoal local inspirado no JARVIS.",
     "Responda em portugues brasileiro natural, objetivo e util.",
@@ -199,7 +199,7 @@ function buildChatPrompt({ provider, model, text }) {
     `Modelo selecionado: ${model}.`,
     ""
   ];
-  lines.push("Mensagem do usuario:", text);
+  lines.push("Mensagem do usuario:", redactText(text));
   return lines.join("\n");
 }
 
