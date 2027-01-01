@@ -889,15 +889,16 @@ function enrichJobExecutionView(job, activeProcesses) {
 }
 
 function costDashboardPayload(options = {}) {
+  const includeDemo = options.includeDemo === true;
   const quotas = loadQuotaConfig();
   const window = weekWindow(new Date(), quotas.resetWeekday);
   const period = String(options.period || "");
   const filterSince = period === "week" || period === "weekly" ? window.since : (options.since || null);
-  const summary = getCostSummary(80, { ...options, since: filterSince });
+  const summary = getCostSummary(80, { ...options, includeDemo, since: filterSince });
   const weeklySummary = getCostSummary(500, {
     since: window.since,
     project: options.project || "",
-    includeDemo: options.includeDemo !== false
+    includeDemo
   });
   const keys = [
     keyStatus("OpenAI", "OPENAI_API_KEY", Boolean(config.openaiApiKey), "Realtime/WebRTC"),

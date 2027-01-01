@@ -17,8 +17,8 @@ try {
     child.on("exit", code => { clearTimeout(timer); reject(new Error(`Fixture exited: ${code}`)); });
   });
   const { token } = await fetch(`${base}/api/session`).then(response => response.json());
-  const rawRequest = async (route, body, expected = 200, project = null) => {
-    const response = await fetch(`${base}${route}`, { method: body ? "POST" : "GET", headers: { ...(project ? { "X-AURA-Account": project.accountId, "X-AURA-Login": project.login, "X-AURA-Project": project.id } : {}), "X-AURA-Session": token, "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  const rawRequest = async (route, body, expected = 200, project = null, method = body ? "POST" : "GET") => {
+    const response = await fetch(`${base}${route}`, { method, headers: { ...(project ? { "X-AURA-Account": project.accountId, "X-AURA-Login": project.login, "X-AURA-Project": project.id } : {}), "X-AURA-Session": token, "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
     const result = await response.json();
     assert.equal(response.status, expected, `${route}: ${JSON.stringify(result)}`);
     return result;
@@ -36,6 +36,18 @@ try {
   };
   assert.equal((await fetch(`${base}/api/projects`)).status, 401);
   assert.equal((await fetch(`${base}/data/project-accounts.json`)).status, 404);
+  const quotaPath = "/api/costs/quotas";
+  const saveQuota = openai => rawRequest(quotaPath, { providers: { openai } }, 200, null, "PUT");
+  await saveQuota({ limitKind: "tokens", limitValue: 100 });
+  for (const demo of [true, false]) {
+    await request("/api/costs/usage", { provider: "openai", usage: { inputTokens: demo ? 60 : 20 }, metadata: { demo } }, 201);
+  }
+  const savedQuota = await saveQuota({ limitValue: 500 });
+  assert.deepEqual((await request(quotaPath)).quotas.providers.openai, { limitKind: "tokens", limitValue: 500 });
+  for (const [dashboard, tokens] of [[savedQuota.costs, 20], [await request("/api/costs"), 20], [await request("/api/costs?includeDemo=true"), 80]]) {
+    assert.equal(dashboard.totals.tokens, tokens);
+    assert.equal(dashboard.wallet.find(item => item.id === "openai").usedTokens, tokens);
+  }
   const chatInput = { provider: "gemini", model: "fixture-b", text: "teste", activeJob: { id: 3, goal: "private-job" } };
   const chatPath = "/api/local/chat";
   const permit = async () => {

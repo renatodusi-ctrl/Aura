@@ -4717,6 +4717,12 @@ function renderCosts() {
     return;
   }
 
+  for (const panel of [els.topCostsPanel, els.costsPanel]) {
+    if (panel) renderCostPanel(panel);
+  }
+}
+
+function renderCostPanel(panel) {
   const totals = state.costs.totals || {};
   const projects = document.querySelector("#cost-project");
   const selectedProject = projects.value;
@@ -4852,11 +4858,18 @@ function renderCosts() {
   keysHeading.textContent = "Credenciais monitoradas";
   keysSection.append(keysHeading, keys);
   const content = [hero, walletSection, ratesSection, providerSection, chartGrid, breakdownGrid, keysSection, recentSection, notes];
-  if (els.costsPanel) {
-    els.costsPanel.replaceChildren(...content);
-  }
-  if (els.topCostsPanel) {
-    els.topCostsPanel.replaceChildren(...content.map((node) => node.cloneNode(true)));
+  // Preserve the live form, its focus and unsaved edits during background refresh.
+  const editing = panel.querySelector(".cost-quota-editor[open]");
+  if (editing) {
+    const section = editing.closest(".cost-section");
+    for (const [index, child] of [...panel.children].entries()) {
+      if (child !== section) child.replaceWith(content[index]);
+    }
+    for (const selector of [".cost-wallet-head", ".cost-wallet-grid"]) {
+      section.querySelector(selector).replaceWith(walletSection.querySelector(selector));
+    }
+  } else {
+    panel.replaceChildren(...content);
   }
 }
 
@@ -5001,10 +5014,9 @@ async function saveQuotaEdits(form) {
       limitValue: Number(row.querySelector('[data-field="limitValue"]').value)
     };
   }
-  const data = await api("/api/costs/quotas", { method: "PUT", body: { providers } });
-  state.costs = data.costs || state.costs;
-  if (data.costs) renderCosts();
-  else await refreshCosts();
+  await api("/api/costs/quotas", { method: "PUT", body: { providers } });
+  form.closest("details").open = false;
+  await refreshCosts();
 }
 
 function renderCostRatesSection(pricing) {
