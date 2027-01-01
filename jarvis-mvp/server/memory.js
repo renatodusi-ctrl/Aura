@@ -113,6 +113,12 @@ export function initMemory() {
     PRAGMA journal_mode = WAL;
     PRAGMA foreign_keys = ON;
 
+    CREATE TABLE IF NOT EXISTS claude_consent (
+      id INTEGER PRIMARY KEY,
+      enabled INTEGER NOT NULL,
+      recorded_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
     CREATE TABLE IF NOT EXISTS memories (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       kind TEXT NOT NULL DEFAULT 'note',
@@ -220,6 +226,17 @@ export function initMemory() {
     CREATE INDEX IF NOT EXISTS idx_job_artifacts_job_id ON job_artifacts(job_id, id);
     CREATE INDEX IF NOT EXISTS idx_cost_usage_provider ON cost_usage(provider, model, created_at);
   `);
+}
+
+export function claudeConsent() {
+  const row = db.prepare("SELECT * FROM claude_consent ORDER BY id DESC LIMIT 1").get();
+  return { enabled: row?.enabled === 1, recordedAt: row?.recorded_at ?? null };
+}
+
+export function recordClaudeConsent(enabled) {
+  if (typeof enabled !== "boolean") throw new Error("Escolha ativar ou desativar o Claude.");
+  db.prepare("INSERT INTO claude_consent(enabled) VALUES (?)").run(Number(enabled));
+  return claudeConsent();
 }
 
 export function getStatus() {

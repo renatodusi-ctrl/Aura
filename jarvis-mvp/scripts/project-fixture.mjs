@@ -33,6 +33,14 @@ if(tool==='gh'&&args[0]==='auth'&&args[1]==='token'){
  const login=args[args.indexOf('--user')+1];
  if(['fixture-fusion','fixture-claro'].includes(login)){console.log(login);process.exit(0);}process.exit(1);
 }
+if(tool==='claude'){
+ if(args[0]==='--version'){console.log('Claude fake');process.exit(0);}
+ const input=(await import('node:fs')).readFileSync(0,'utf8');
+ if(!args.includes('--print')||!args.includes('--tools')||args[args.indexOf('--tools')+1]!==''||!args.includes('--strict-mcp-config')||!args.includes('--no-session-persistence')||!input)process.exit(2);
+ if(input.includes('fixture-claude-fail'))process.exit(1);
+ const result=JSON.stringify({findings:['Claude avaliou'],risks:[],open_questions:[],recommendation:'Recomendação Claude',confidence:'high'});
+ console.log(JSON.stringify({type:'result',result,usage:{input_tokens:50,output_tokens:12}}));process.exit(0);
+}
 if(tool==='openrouter'&&args[0]==='version'){console.log('proxy fixture');process.exit(0);}
 if(tool==='openrouter'){
  const input=(await import('node:fs')).readFileSync(0,'utf8');
@@ -59,12 +67,13 @@ if(tool==='codex'&&args[0]==='app-server'){
  console.log(JSON.stringify({id:m.id,result}));});
 }else{process.exit(1);}
 `);
-for (const name of ["gh", "codex", "gemini", "grok", "openrouter"]) {
+for (const name of ["gh", "codex", "gemini", "grok", "openrouter", "claude"]) {
   if (process.platform === "win32") fs.writeFileSync(path.join(bin, `${name}.cmd`), `@"${process.execPath}" "${program}" ${name} %*\r\n`);
   else fs.writeFileSync(path.join(bin, name), `#!/bin/sh\nexec "${process.execPath}" "${program}" ${name} "$@"\n`, { mode: 0o700 });
 }
 process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
 process.env.AURA_CODEX_BIN = "codex";
+process.env.AURA_CLAUDE_BIN = "claude";
 process.env.AURA_GEMINI_BIN = "gemini";
 process.env.AURA_OPENROUTER_BIN = "openrouter";
 process.env.AURA_CHAT_MODELS_OPENROUTER = "vendor/model";

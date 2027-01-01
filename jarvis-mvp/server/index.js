@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { config, ensureRuntime, ROOT_DIR } from "./config.js";
 import {
   getStatus,
+  claudeConsent, recordClaudeConsent,
   initMemory,
   listMemories,
   addMemory,
@@ -146,6 +147,7 @@ async function route(req, res) {
       jobHistoryRetentionDays: config.jobHistoryRetentionDays,
       jobExportDir: config.jobExportDir,
       providers,
+      claudeConsent: claudeConsent(),
       chatProviders: chatProviderOptions(providers),
       memory: getStatus(),
       persistentMemory: persistentMemorySummary(),
@@ -156,6 +158,14 @@ async function route(req, res) {
       sessionMemory: sessionMemorySummary(),
       tools: listTools()
     });
+  }
+
+  if (url.pathname === "/api/council/claude-consent" && method === "POST") {
+    const { enabled } = await readJson(req);
+    if (typeof enabled !== "boolean") return sendJson(res, 400, { error: "Informe uma decisão explícita." });
+    const consent = recordClaudeConsent(enabled);
+    providerPreflightCache = null;
+    return sendJson(res, 200, consent);
   }
 
   if (url.pathname === "/api/context" && method === "GET") {
@@ -1333,7 +1343,7 @@ async function analystsRunRoute(id, req, res) {
       jobId: id,
       context: body.context,
       consent: body.consent || {},
-      bins: body.bins || {},
+      bins: { ...body.bins, claude: undefined },
       timeoutMs: body.timeoutMs,
       debateRounds: budget.maxRounds,
       progressiveDebate: budget.progressive === true
@@ -1563,8 +1573,8 @@ function matchProviderCircuitRoute(pathname) {
 
 function normalizeAnalystName(name) {
   const normalized = String(name || "").toLowerCase();
-  if (!["gemini", "grok", "openrouter"].includes(normalized)) {
-    throw httpError(400, "Circuit reset is available for gemini, grok or openrouter.");
+  if (!["gemini", "grok", "openrouter", "claude"].includes(normalized)) {
+    throw httpError(400, "Circuit reset is available for gemini, grok, claude or openrouter.");
   }
   return normalized;
 }
@@ -1573,6 +1583,7 @@ function displayName(name) {
   const labels = {
     gemini: "Gemini",
     grok: "Grok",
+    claude: "Claude",
     openrouter: "OpenRouter"
   };
   return labels[name] || name;
@@ -2722,6 +2733,10 @@ async function getProviderPreflight() {
       bin: process.env.AURA_GROK_BIN || "grok",
       args: ["--version"]
     },
+    claude: {
+      name: "claude", label: "Claude", role: "analyst",
+      bin: process.env.AURA_CLAUDE_BIN || "claude", args: ["--version"]
+    },
     openrouter: {
       name: "openrouter",
       label: "OpenRouter",
@@ -2739,6 +2754,9 @@ async function getProviderPreflight() {
   };
 
   const entries = await Promise.all(Object.entries(providers).map(async ([key, provider]) => {
+    if (key === "claude" && !claudeConsent().enabled) {
+      return [key, { name: key, label: provider.label, role: provider.role, status: "disabled", available: false, note: "Ative no Conselho." }];
+    }
     const isAnalyst = provider.role === "analyst";
     const circuit = isAnalyst ? analystCircuitState(key) : { open: false };
     if (circuit.open) {
@@ -2764,6 +2782,7 @@ async function getProviderPreflight() {
       name: provider.name,
       label: provider.label,
       role: provider.role,
+      ...(key === "claude" ? { consent: true } : {}),
       status: probe.available ? (isAnalyst ? "detected" : "available") : "unavailable",
       detected: probe.available,
       available: probe.available,

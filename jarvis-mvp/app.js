@@ -209,6 +209,19 @@ async function loadSession() {
 }
 
 function bindEvents() {
+  const toggleClaude = document.querySelector("#claude-toggle");
+  toggleClaude.addEventListener("click", async () => {
+    const enabled = !state.status?.claudeConsent?.enabled;
+    if (enabled && !window.confirm("Incluir Claude nas próximas consultas do Conselho? O briefing será enviado ao Claude quando selecionado. Sem ferramentas de escrita. Você pode desativar a qualquer momento.")) return;
+    try {
+      await withBusyButton(toggleClaude, "Salvando", async () => {
+        await api("/api/council/claude-consent", { method: "POST", body: { enabled } });
+      });
+      await refreshAll();
+    } catch (error) {
+      document.querySelector("#claude-status").textContent = error.message;
+    }
+  });
   document.querySelectorAll("[data-open-session]").forEach(button => button.addEventListener("click", () => openSessionPanel(button.dataset.openSession)));
   document.querySelectorAll("[data-work-tab]").forEach(button => button.addEventListener("click", () => openSessionPanel(button.dataset.workTab)));
   document.querySelector("#inspector-close").addEventListener("click", () => document.querySelector("#mission-inspector").close());
@@ -1605,7 +1618,7 @@ function renderCouncilOrchestrationMatrix() {
   }
   const note = document.createElement("p");
   note.className = "hint";
-  note.textContent = "Codex executa so depois da sua confirmacao. Gemini/Grok/OpenRouter analisam em paralelo sob consentimento.";
+  note.textContent = "Codex executa so depois da sua confirmacao. Só os analistas selecionados recebem as evidências.";
   wrap.append(title, grid, note);
   return wrap;
 }
@@ -1613,8 +1626,8 @@ function renderCouncilOrchestrationMatrix() {
 function buildClientCouncilMatrix() {
   const artifacts = state.selectedJobArtifacts || [];
   const providerStatus = state.status?.providers || {};
-  return ["gemini", "grok", "openrouter"].map((id) => {
-    const labels = { gemini: "Gemini", grok: "Grok", openrouter: "OpenRouter" };
+  return ["gemini", "grok", "openrouter", ...(state.status?.claudeConsent?.enabled ? ["claude"] : [])].map((id) => {
+    const labels = { gemini: "Gemini", grok: "Grok", claude: "Claude", openrouter: "OpenRouter" };
     const provider = providerStatus[id] || {};
     const mine = artifacts.filter((item) => item.kind === "analyst-response" && item.metadata?.name === id);
     const rounds = [...new Set(mine.map((item) => Number(item.metadata?.round || 1)).filter(Boolean))];
@@ -1650,11 +1663,20 @@ function labelForCouncilPhase(phase) {
 }
 
 function renderCouncil() {
+  const enabled = state.status?.claudeConsent?.enabled === true;
+  const toggle = document.querySelector("#claude-toggle");
+  toggle.textContent = enabled ? "Desativar Claude" : "Ativar Claude";
+  toggle.setAttribute("aria-pressed", String(enabled));
+  const measurement = state.selectedJobEvents.filter(event => event.type === "claude.measurement").at(-1)?.data;
+  const label = enabled ? (state.status?.providers?.claude?.available ? "Ativo · somente leitura" : "Ativo · CLI indisponível") : "Desativado";
+  const outcome = { success: "sucesso", failure: "falha", cancelled: "cancelado" };
+  document.querySelector("#claude-status").textContent = "Claude CLI · " + label +
+    (measurement ? " · Última chamada " + outcome[measurement.outcome] + " em " + measurement.durationMs + " ms" : "");
   const briefing = document.querySelector("#council-briefing");
   const evidenceVersion = JSON.stringify([
     state.selectedJob?.id, state.selectedJob?.status, state.selectedJob?.updatedAt,
     state.selectedJobArtifacts.map(item => item.id), state.memories.map(item => item.id),
-    defaultAnalystConsent()
+    defaultAnalystConsent(), enabled
   ]);
   if (briefing.dataset.version !== evidenceVersion) {
     briefing.dataset.version = evidenceVersion;
@@ -1671,6 +1693,7 @@ function renderCouncil() {
     councilSeatFor("codex", "Codex", "Executor local", "Arquivos, comandos e workspace."),
     councilSeatFor("gemini", "Gemini", "Analise alternativa", "Amplitude, contexto e comparacao."),
     councilSeatFor("grok", "Grok", "Critica e riscos", "Contrapontos, riscos e caminhos alternativos."),
+    ...(enabled ? [councilSeatFor("claude", "Claude", "Revisão em leitura", "Consulta opcional.")] : []),
     councilSeatFor("openrouter", "OpenRouter", "Roteador de modelos", "Parecer externo via modelos roteados.")
   ];
 
@@ -2209,7 +2232,7 @@ function openSessionPanel(tabName) {
 }
 
 function renderActiveDemand() {
-  const version = JSON.stringify([state.selectedJob, state.activeDemandTab, state.selectedJobEvents.length, state.selectedJobArtifacts.length]);
+  const version = JSON.stringify([state.selectedJob, state.activeDemandTab, state.selectedJobEvents.length, state.selectedJobArtifacts.length, defaultAnalystConsent()]);
   if (els.activeDemand.dataset.version === version) return;
   els.activeDemand.dataset.version = version;
   els.activeDemand.replaceChildren();
@@ -2680,6 +2703,12 @@ function renderActiveDemandCouncil(job) {
   const councilDecision = renderCouncilDecisionCard();
   if (councilDecision) {
     panel.append(councilDecision);
+  }
+  const claude = state.selectedJobArtifacts.filter(item => item.kind === "analyst-response" && item.metadata?.name === "claude").at(-1);
+  if (claude?.metadata.normalized?.validSchema) {
+    const recommendation = document.createElement("p");
+    recommendation.textContent = "Claude · " + claude.metadata.normalized.recommendation;
+    panel.append(recommendation);
   }
   const saved = job.metadata?.context;
   if (job.metadata?.analystRun && saved && !canRunAnalystsJob(job)) {
@@ -3234,7 +3263,7 @@ function renderSecurityBand(job) {
 }
 
 function renderJobDetail() {
-  const version = JSON.stringify([state.selectedJob, state.selectedJobEvents.length, state.selectedJobArtifacts.length]);
+  const version = JSON.stringify([state.selectedJob, state.selectedJobEvents.length, state.selectedJobArtifacts.length, defaultAnalystConsent()]);
   if (els.jobDetail.dataset.version === version) return;
   els.jobDetail.dataset.version = version;
   els.jobDetail.replaceChildren();
@@ -3603,6 +3632,7 @@ function renderAnalystConsent(job) {
   controls.className = "analyst-controls";
   const gemini = analystCheckboxControl(job, "gemini", "Gemini");
   const grok = analystCheckboxControl(job, "grok", "Grok");
+  const claude = analystCheckboxControl(job, "claude", "Claude");
   const openrouter = analystCheckboxControl(job, "openrouter", "OpenRouter");
   const rounds = document.createElement("label");
   rounds.className = "select-control";
@@ -3628,6 +3658,7 @@ function renderAnalystConsent(job) {
     const providers = state.status?.providers || {};
     gemini.input.checked = providers.gemini?.available === true;
     grok.input.checked = providers.grok?.available === true;
+    claude.input.checked = providers.claude?.available === true && state.status?.claudeConsent?.enabled === true;
     openrouter.input.checked = providers.openrouter?.available === true;
     updateAnalystButton();
   });
@@ -3637,7 +3668,7 @@ function renderAnalystConsent(job) {
   runButton.textContent = job.status === "needs_input" ? "Tentar novamente" : "Consultar Conselho";
   const updateAnalystButton = () => {
     const empty = !fields.some(([key]) => draft[key].length);
-    const noAnalyst = !gemini.input.checked && !grok.input.checked && !openrouter.input.checked;
+    const noAnalyst = !gemini.input.checked && !grok.input.checked && !openrouter.input.checked && !claude.input.checked;
     runButton.disabled = empty || noAnalyst || runButton.hasAttribute("aria-busy");
     check.disabled = empty;
     feedback.textContent = empty
@@ -3646,14 +3677,16 @@ function renderAnalystConsent(job) {
   };
   gemini.input.addEventListener("change", updateAnalystButton);
   grok.input.addEventListener("change", updateAnalystButton);
+  claude.input.addEventListener("change", updateAnalystButton);
   openrouter.input.addEventListener("change", updateAnalystButton);
   runButton.addEventListener("click", async () => {
     const consent = {
       gemini: gemini.input.checked,
       grok: grok.input.checked,
+      claude: claude.input.checked && state.status?.claudeConsent?.enabled === true,
       openrouter: openrouter.input.checked
     };
-    if (!consent.gemini && !consent.grok && !consent.openrouter) {
+    if (!consent.gemini && !consent.grok && !consent.openrouter && !consent.claude) {
       appendMessage("system", "Selecione ao menos um analista.");
       return;
     }
@@ -3665,7 +3698,7 @@ function renderAnalystConsent(job) {
   });
   updateAnalystButton();
 
-  controls.append(gemini.label, grok.label, openrouter.label, rounds, selectAvailable, runButton);
+  controls.append(gemini.label, grok.label, openrouter.label, ...(state.status?.claudeConsent?.enabled ? [claude.label] : []), rounds, selectAvailable, runButton);
   panel.append(editor, feedback, check, preview, controls);
   return panel;
 }
@@ -3914,6 +3947,7 @@ function defaultAnalystConsent() {
   return {
     gemini: providers.gemini?.available === true,
     grok: providers.grok?.available === true,
+    claude: providers.claude?.available === true && state.status?.claudeConsent?.enabled === true,
     openrouter: providers.openrouter?.available === true
   };
 }

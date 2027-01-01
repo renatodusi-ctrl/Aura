@@ -1,6 +1,7 @@
 const ANALYSTS = [
   { id: "gemini", label: "Gemini", role: "Analise alternativa" },
   { id: "grok", label: "Grok", role: "Critica e riscos" },
+  { id: "claude", label: "Claude", role: "Revisão em leitura" },
   { id: "openrouter", label: "OpenRouter", role: "Roteador de modelos" }
 ];
 
@@ -37,7 +38,7 @@ export function recommendedAnalystConsent(providerStatus = {}) {
   const consent = {};
   for (const analyst of ANALYSTS) {
     const provider = providerStatus[analyst.id];
-    consent[analyst.id] = Boolean(provider?.available !== false);
+    consent[analyst.id] = provider?.available === true && (analyst.id !== "claude" || provider.consent === true);
   }
   return consent;
 }

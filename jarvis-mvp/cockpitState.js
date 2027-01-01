@@ -1,4 +1,4 @@
-const providerLabels = { openai: "OpenAI", gemini: "Gemini", grok: "Grok", openrouter: "OpenRouter", codex: "Codex" };
+const providerLabels = { openai: "OpenAI", gemini: "Gemini", grok: "Grok", claude: "Claude", openrouter: "OpenRouter", codex: "Codex" };
 
 export function isDemoRecord(record = {}) {
   if (!record) return false;
