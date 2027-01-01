@@ -80,3 +80,9 @@ de um CLI detectado e de uma lista explícita `AURA_CHAT_MODELS_<PROVEDOR>`
 com IDs separados por vírgula. O ambiente simulado usa `fixture-a,fixture-b`.
 A presença de um executável não confirma acesso aos modelos. Para o fluxo real
 ainda faltam homologar contratos, permissões e autorização por destino.
+
+Use `id|Rótulo` para identificar um modelo no catálogo. No OpenRouter o sufixo
+`:free` faz parte do ID. Nos demais provedores o formato legado `id:Rótulo`
+também é aceito. Se uma escolha salva sair do catálogo, o operador deve
+selecionar outra antes de enviar. Os anexos do chat local são prévias locais.
+Apenas metadados chegam ao servidor. O chat externo bloqueia anexos.

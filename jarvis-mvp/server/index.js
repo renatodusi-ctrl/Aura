@@ -67,7 +67,7 @@ import { codexActivityPayload, listLocalFolder, localRootsPayload } from "./loca
 import { mappedAccounts, projectCatalog, projectById, projectExecutionEnv } from "./projectAccounts.js";
 import { projectQueueTool, geminiProjectQueueTool } from "./projectVoiceTools.js";
 import { buildProviderWallet, loadQuotaConfig, saveQuotaConfig, weekWindow } from "./costQuotas.js"
-import { chatProviderOptions, normalizeChatProvider, runChatProvider } from "./chatProviderAdapter.js";
+import { ChatError, chatProviderOptions, normalizeChatProvider, runChatProvider } from "./chatProviderAdapter.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -439,12 +439,12 @@ async function route(req, res) {
         return sendJson(res, 400, { error: "Provedor de conversa inválido." });
       }
       if (body.attachments?.length) {
-        return sendJson(res, 400, { error: "Este canal externo ainda não aceita anexos." });
+        return sendJson(res, 400, { error: "Anexo não processado. O chat externo aceita apenas texto." });
       }
       try {
         return sendJson(res, 200, await localChat(body));
-      } catch {
-        return sendJson(res, 502, { error: "A IA ou o modelo selecionado não respondeu. Confira a configuração." });
+      } catch (error) {
+        return sendJson(res, 502, { error: error instanceof ChatError ? error.message : "Falha ao consultar a IA selecionada. Nenhum outro provedor foi acionado." });
       }
     }
     return sendJson(res, 200, await localChat(body));
@@ -1994,7 +1994,7 @@ async function localChat(body) {
   if (attachments.length) {
     const summary = attachments.map((attachment) => `${attachment.kind || "anexo"} ${attachment.name}`).join(", ");
     return {
-      reply: `Recebi os anexos: ${summary}. Em modo local eu guardo o contexto da conversa; para analise visual completa, use a voz ao vivo ou transforme isso em demanda.`
+      reply: `Anexos não processados. O chat local recebeu apenas os nomes e tipos de arquivo. Arquivos · ${summary}.`
     };
   }
 

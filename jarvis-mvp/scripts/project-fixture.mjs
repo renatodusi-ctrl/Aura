@@ -70,6 +70,7 @@ if(tool==='gemini'&&args[0]==='-p'){
 }
 if(tool==='gemini'&&args[0]==='-m'){
  if(!args.includes('plan')||!args.includes('-p')||args.some(a=>a.includes('private-job'))) process.exit(1);
+ if(args[1]==='fixture-b'&&args.some(a=>a.includes('sem acesso'))){console.error('model not available');process.exit(3);}
  console.error('fixture diagnostics');
  console.log('fixture reply '+args[1]);process.exit(0);
 }
