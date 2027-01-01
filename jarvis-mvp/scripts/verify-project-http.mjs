@@ -17,16 +17,37 @@ try {
     child.on("exit", code => { clearTimeout(timer); reject(new Error(`Fixture exited: ${code}`)); });
   });
   const { token } = await fetch(`${base}/api/session`).then(response => response.json());
-  const request = async (route, body, expected = 200, project = null) => {
+  const rawRequest = async (route, body, expected = 200, project = null) => {
     const response = await fetch(`${base}${route}`, { method: body ? "POST" : "GET", headers: { ...(project ? { "X-AURA-Account": project.accountId, "X-AURA-Login": project.login, "X-AURA-Project": project.id } : {}), "X-AURA-Session": token, "Content-Type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
     const result = await response.json();
     assert.equal(response.status, expected, `${route}: ${JSON.stringify(result)}`);
     return result;
   };
+  const request = async (route, body, expected = 200, project = null) => {
+    if (route.endsWith("/analysts/run") && expected === 200) {
+      const p = await rawRequest(route.replace(/run$/, "preview"), body, 200, project);
+      body = { ...body, approvals: Object.fromEntries(p.previews.map(item => [item.destination, item.id])) };
+    } else if (route === "/api/local/chat" && !body.attachments?.length &&
+        ({ gemini: "fixture-b", grok: "grok-fixture", openrouter: "vendor/model" })[body.provider] === body.model && body.model) {
+      const p = await rawRequest(route + "/preview", body, 200, project);
+      body = { ...body, approvals: { [p.destination]: p.id } };
+    }
+    return rawRequest(route, body, expected, project);
+  };
   assert.equal((await fetch(`${base}/api/projects`)).status, 401);
   assert.equal((await fetch(`${base}/data/project-accounts.json`)).status, 404);
   const chatInput = { provider: "gemini", model: "fixture-b", text: "teste", activeJob: { id: 3, goal: "private-job" } };
-  const reply = await request("/api/local/chat", chatInput);
+  const chatPath = "/api/local/chat";
+  const permit = async () => {
+    const p = await rawRequest(chatPath + "/preview", chatInput);
+    assert.doesNotMatch(p.content, /private-job/);
+    return { gemini: p.id };
+  };
+  await rawRequest(chatPath, chatInput, 403);
+  await rawRequest(chatPath, { ...chatInput, text: "alterado", approvals: await permit() }, 403);
+  const authorized = { ...chatInput, approvals: await permit() };
+  const reply = await rawRequest(chatPath, authorized);
+  await rawRequest(chatPath, authorized, 403);
   assert.equal(reply.reply, "fixture reply fixture-b");
   assert.equal(reply.model, chatInput.model);
   assert.equal(reply.provider, chatInput.provider);
@@ -68,6 +89,16 @@ try {
   }
   const context = { files: ["app.js"], findings: ["A tela está vazia"], attempted: ["Atualizei a página"] };
   const preview = await request(route + "/analysts/preview", { context });
+  assert.equal((await request(route)).artifacts.length, 0);
+  const send = route + "/analysts/run";
+  const council = { consent: { gemini: true }, context };
+  await rawRequest(send, council, 403);
+  await rawRequest(send, { ...council, approvals: await permit() }, 403);
+  const grants = (await rawRequest(route + "/analysts/preview", { consent: { gemini: true, grok: true }, context })).previews;
+  assert.equal(grants.length, 2);
+  for (const p of grants) assert.ok(!p.content.includes(process.cwd()));
+  await rawRequest(chatPath, { ...chatInput, approvals: { gemini: grants.find(p => p.destination === "gemini").id } }, 403);
+  await rawRequest(send, { ...council, approvals: { gemini: grants.find(p => p.destination === "grok").id } }, 403);
   assert.equal((await request(route)).artifacts.length, 0);
   assert.match(preview.brief, /fields: findings, risks/);
   const result = await request(route + "/analysts/run", { consent, context: { ...context, constraints: [] } });

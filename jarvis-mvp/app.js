@@ -332,13 +332,25 @@ function bindEvents() {
       updateComposerValidation();
       return;
     }
+    let approvedChat;
     const messageText = text || "Anexo local sem análise de conteúdo.";
     if (state.composerIntent === "chat" && state.chatProvider !== "local") {
       if (attachments.length) {
         appendMessage("system", "Anexo não processado. Remova o arquivo para enviar somente texto.");
         return;
       }
-      if (!window.confirm(`Enviar apenas esta mensagem para ${state.chatProvider} · ${selectedChatModel()}?\n\n${messageText}`)) return;
+      const provider = state.chatProvider;
+      const model = selectedChatModel();
+      try {
+        const preview = await api("/api/local/chat/preview", { method: "POST", body: { provider, model, text: messageText } });
+        if (provider !== state.chatProvider || model !== selectedChatModel() || text !== els.localInput.value.trim() ||
+            state.attachments.length || state.composerIntent !== "chat") return;
+        if (!window.confirm("Autorizar chat · " + preview.destination + " · " + preview.model + "\n\n" + preview.content)) return;
+        approvedChat = { text: messageText, provider, model, approvals: { [provider]: preview.id } };
+      } catch (error) {
+        appendMessage("system", error.message);
+        return;
+      }
     }
     await withBusyButton(els.localSubmitButton, "Enviando", async () => {
       els.localInput.value = "";
@@ -352,7 +364,7 @@ function bindEvents() {
 
       const response = await api("/api/local/chat", {
         method: "POST",
-        body: {
+        body: approvedChat || {
           text: messageText,
           provider: state.chatProvider,
           model: selectedChatModel(),
@@ -503,12 +515,11 @@ function bindEvents() {
 
 async function createComposerDemand(text, attachments = []) {
   const mode = state.composerIntent === "execute" ? "implement" : "analyze";
-  const attachmentContext = attachments.length ? `\n\nAnexos: ${attachments.map((attachment) => `${attachment.kind} ${attachment.name}`).join("; ")}` : "";
   try {
     const result = await api("/api/jobs", {
       method: "POST",
       body: {
-        goal: `${text}${attachmentContext}`,
+        goal: text,
         mode,
         requestedBy: "text",
         metadata: {
@@ -3683,12 +3694,12 @@ function renderAnalystConsent(job) {
     editor.append(optional);
   }
   check.addEventListener("click", async () => {
-    const body = { context: mergeAnalystContext(draft, {}) };
+    const body = { context: mergeAnalystContext(draft, {}), consent: selectedConsent() };
     const snapshot = JSON.stringify(draft);
     try {
       const result = await api('/api/jobs/' + job.id + '/analysts/preview', { method: "POST", body });
       if (snapshot !== JSON.stringify(draft)) return;
-      preview.textContent = result.brief;
+      preview.textContent = result.previews.map(item => item.destination).join(" · ") + "\n" + result.brief;
       preview.hidden = false;
       feedback.textContent = "Prévia local pronta. Nenhum analista foi acionado.";
     } catch (error) {
@@ -3749,13 +3760,14 @@ function renderAnalystConsent(job) {
   grok.input.addEventListener("change", updateAnalystButton);
   claude.input.addEventListener("change", updateAnalystButton);
   openrouter.input.addEventListener("change", updateAnalystButton);
-  runButton.addEventListener("click", async () => {
-    const consent = {
+  const selectedConsent = () => ({
       gemini: gemini.input.checked,
       grok: grok.input.checked,
       claude: claude.input.checked && state.status?.claudeConsent?.enabled === true,
       openrouter: openrouter.input.checked
-    };
+  });
+  runButton.addEventListener("click", async () => {
+    const consent = selectedConsent();
     if (!consent.gemini && !consent.grok && !consent.openrouter && !consent.claude) {
       appendMessage("system", "Selecione ao menos um analista.");
       return;
@@ -3777,19 +3789,29 @@ async function runAnalystConsultation(job, consent, extraContext = {}, maxRounds
   let result = null;
   const safeRounds = Math.max(1, Math.min(3, Number(maxRounds) || 1));
   try {
-    result = await api(`/api/jobs/${job.id}/analysts/run`, {
-      method: "POST",
-      body: {
-        consent,
-        context: mergeAnalystContext(context, extraContext),
-        synthesize: true,
-        budget: {
-          maxRounds: safeRounds,
-          progressive: safeRounds > 1,
-          explicitMultiRound: safeRounds > 1,
-          operatorRequested: true
-        }
+    const body = {
+      consent, context: mergeAnalystContext(context, extraContext), synthesize: true,
+      budget: {
+        maxRounds: safeRounds,
+        progressive: safeRounds > 1,
+        explicitMultiRound: safeRounds > 1,
+        operatorRequested: true
       }
+    };
+    const url = `/api/jobs/${job.id}/analysts`;
+    const { previews } = await api(url + "/preview", { method: "POST", body });
+    const approvals = {};
+    const approved = {};
+    for (const item of previews) {
+      const rounds = item.rounds > 1 ? "Até " + item.rounds + " rodadas, com troca das recomendações, riscos e dúvidas entre os destinos autorizados.\n" : "";
+      if (window.confirm("Autorizar Conselho · " + item.destination + "\n" + rounds + "\n" + item.content)) {
+        approvals[item.destination] = item.id;
+        approved[item.destination] = true;
+      }
+    }
+    if (!previews.length || !Object.keys(approved).length) return "Envio cancelado. Nenhum destino autorizado.";
+    result = await api(`/api/jobs/${job.id}/analysts/run`, {
+      method: "POST", body: { ...body, consent: approved, approvals }
     });
     evidenceDrafts.delete(job.id);
     state.selectedJob = result.job;
