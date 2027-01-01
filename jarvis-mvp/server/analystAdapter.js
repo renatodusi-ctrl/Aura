@@ -97,18 +97,45 @@ const ANALYST_NAMES = Object.freeze(Object.keys(DEFAULT_ANALYSTS));
 const activeAnalystProcesses = new Map();
 const analystCircuits = new Map();
 
-export function buildEvidenceBrief(job, context = {}) {
-  const files = Array.isArray(context.files) ? context.files : [];
-  const constraints = Array.isArray(context.constraints) ? context.constraints : [
+const missingEvidence = "Informe um arquivo legível do projeto, uma constatação ou uma tentativa antes de consultar o Conselho.";
+
+function evidenceList(context, key) {
+  const items = context[key];
+  if (items === undefined) return [];
+  if (!Array.isArray(items) || items.some(item => typeof item !== "string")) {
+    throw new Error('O campo context.' + key + ' deve ser uma lista de textos.');
+  }
+  return [...new Set(items.map(item => item.trim()).filter(item =>
+    /[\p{L}\p{N}]/u.test(item) && !/^(?:not provided|n\/a|null|undefined|não informado)$/i.test(item)
+  ))];
+}
+
+export function buildEvidenceBrief(job, context) {
+  return prepareAnalystEvidence(job, context).brief;
+}
+
+export function prepareAnalystEvidence(job, context = {}) {
+  if (!context || typeof context !== "object" || Array.isArray(context)) throw new Error(missingEvidence);
+  const files = evidenceList(context, "files");
+  const findings = evidenceList(context, "findings").map(redactText);
+  const attempted = evidenceList(context, "attempted").map(redactText);
+  const { excerpts, readable } = buildFileEvidence(job.workspace, files, context);
+  // Automatic context must not turn an empty review into a dispatch.
+  const explicitFinding = findings.some(item =>
+    !/^(?:Memoria persistente \(|Evidencia visual consentida considerada:)/i.test(item)
+  );
+  if (!readable && !explicitFinding && !attempted.length) throw new Error(missingEvidence);
+  const evidence = { files: files.map(redactText), findings, attempted };
+  return { context: evidence, brief: redactText(formatEvidenceBrief(job, evidence, excerpts, context)) };
+}
+
+function formatEvidenceBrief(job, { files, findings, attempted }, fileEvidence, context) {
+  const constraints = Array.isArray(context.constraints) && context.constraints.length ? context.constraints : [
     "Read-only analysis.",
     "Do not edit files.",
     "Do not run Git commands.",
     "Return only the requested schema."
   ];
-  const findings = Array.isArray(context.findings) ? context.findings : [];
-  const attempted = Array.isArray(context.attempted) ? context.attempted : [];
-  const fileEvidence = buildFileEvidence(job.workspace, files, context);
-
   return [
     "# AURA Evidence Brief",
     "",
@@ -134,7 +161,7 @@ export function buildEvidenceBrief(job, context = {}) {
     ...(attempted.length ? attempted.map((item) => `- ${item}`) : ["- Not provided"]),
     "",
     "## Required Response Schema",
-    "Return JSON with keys: findings, risks, open_questions, recommendation, confidence.",
+    "Return JSON with the following fields: findings, risks, open_questions, recommendation, confidence.",
     "Use arrays for findings, risks and open_questions. Use a string for recommendation. Use low, medium or high for confidence."
   ].join("\n");
 }
@@ -350,15 +377,16 @@ export async function runAnalysts({
     throw new Error("At least one analyst destination must be explicitly approved.");
   }
 
-  const brief = buildEvidenceBrief(job, context);
+  const { brief, context: evidence } = prepareAnalystEvidence(job, context);
   createJobArtifact(job.id, {
     kind: "evidence-brief",
     label: "Evidence brief",
     content: brief,
-    metadata: { destinations: selected }
+    metadata: { destinations: selected, context: evidence }
   });
 
   updateJobMetadata(job.id, {
+    context: evidence,
     analystRun: {
       requestedDestinations: selected,
       lastRequestedAt: new Date().toISOString()
@@ -533,6 +561,7 @@ export async function runAnalysts({
         label: `Evidence brief round ${round}`,
         content: followUpBrief,
         metadata: {
+          context: evidence,
           destinations: previousSuccessful.map((entry) => entry.name),
           round,
           promptPurpose: "dissent-review",
@@ -631,6 +660,7 @@ export async function runAnalysts({
     return {
       job: finalJob,
       brief,
+      context: evidence,
       analysts: analystResults,
       artifacts: listJobArtifacts(job.id),
       events: listJobEvents(job.id)
@@ -685,6 +715,7 @@ export async function runAnalysts({
   return {
     job: finalJob,
     brief,
+    context: evidence,
     analysts: analystResults,
     debateBudget,
     artifacts: listJobArtifacts(job.id),
@@ -905,8 +936,9 @@ function buildAnalystPrompt(name, brief) {
 
 function buildFileEvidence(workspace, files, context = {}) {
   if (context.includeFileEvidence === false || !files.length) {
-    return [];
+    return { excerpts: [], readable: false };
   }
+  let readable = false;
 
   const root = path.resolve(workspace || process.cwd());
   const evidence = [];
@@ -935,9 +967,18 @@ function buildFileEvidence(workspace, files, context = {}) {
       }
 
       const remaining = MAX_FILE_EVIDENCE_TOTAL_BYTES - totalBytes;
+      if (stat.size > 8 * 1024 * 1024) {
+        evidence.push(`### ${file}\nSkipped: file exceeds 8 MiB.`);
+        continue;
+      }
       const raw = fs.readFileSync(safe.path, "utf8");
+      if (!raw.trim() || raw.includes("\0")) {
+        evidence.push(`### ${file}\nSkipped: empty or binary file.`);
+        continue;
+      }
       const limit = Math.min(MAX_FILE_EVIDENCE_BYTES, perFileBudget, remaining);
       const excerpt = redactText(excerptForAnalystEvidence(raw, limit, evidenceTerms));
+      if (excerpt.trim()) readable = true;
       totalBytes += Buffer.byteLength(excerpt, "utf8");
       evidence.push([
         `### ${file}`,
@@ -950,7 +991,7 @@ function buildFileEvidence(workspace, files, context = {}) {
       evidence.push(`### ${file}\nSkipped: ${error.message}`);
     }
   }
-  return evidence;
+  return { excerpts: evidence, readable };
 }
 
 function evidenceTermsFor(context = {}) {
@@ -1028,7 +1069,17 @@ function resolveEvidenceFile(root, file) {
   if (pathFromRoot.startsWith("..") || path.isAbsolute(pathFromRoot)) {
     return { ok: false, reason: "outside workspace" };
   }
-  return { ok: true, path: resolved };
+  try {
+    const canonical = fs.realpathSync(resolved);
+    const actual = path.relative(fs.realpathSync(root), canonical);
+    if (actual.startsWith("..") || path.isAbsolute(actual) ||
+        /\.env(?:\.|$)|(^|[\\/])(?:node_modules|data|exports|\.git)([\\/]|$)/i.test(actual)) {
+      return { ok: false, reason: "restricted path" };
+    }
+    return { ok: true, path: canonical };
+  } catch {
+    return { ok: false, reason: "file unavailable" };
+  }
 }
 
 function writeAnalystPromptFile(name, prompt) {

@@ -35,6 +35,9 @@ if(tool==='gh'&&args[0]==='auth'&&args[1]==='token'){
 }
 if(tool==='codex'&&args[0]==='--version'){console.log('codex-cli fixture');process.exit(0);}
 if(tool==='gemini'&&args[0]==='--version'){console.log('gemini fixture');process.exit(0);}
+if(tool==='gemini'&&args[0]==='-p'){
+ console.log(JSON.stringify({findings:['fixture finding'],risks:[],open_questions:[],recommendation:'revisar',confidence:'high'}));process.exit(0);
+}
 if(tool==='gemini'&&args[0]==='-m'){
  if(!args.includes('plan')||!args.includes('-p')||args.some(a=>a.includes('private-job'))) process.exit(1);
  console.error('fixture diagnostics');

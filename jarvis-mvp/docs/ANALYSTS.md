@@ -4,7 +4,7 @@ Gemini, Grok and OpenRouter are read-only external analysts for AURA jobs.
 
 ## Evidence Brief
 
-Both analysts receive the same evidence brief:
+All selected analysts receive the same evidence brief. It includes
 
 - job id, objective, workspace, mode and policy;
 - constraints;
@@ -35,7 +35,11 @@ POST /api/jobs/:id/analysts/preview
 POST /api/jobs/:id/analysts/run
 ```
 
-Run payload:
+Both routes accept a `context` object with string arrays `files`, `findings` and `attempted`. Missing fields default to empty arrays. Supply at least one readable project text file (up to 8 MiB), observation or attempted step. Paths outside the workspace, placeholders, suggested paths in `likelyFiles`, memory and screen supplements alone do not qualify. The cockpit lets the operator include supplements explicitly.
+
+Invalid evidence returns HTTP 400 before execution, without writing an artifact or starting an analyst. Preview returns the normalized `context` and redacted `brief` locally. Run requires explicit consent, recalculates the brief from current files and saves the context in `job.metadata.context` and the evidence artifact metadata.
+
+Example run payload
 
 ```json
 {

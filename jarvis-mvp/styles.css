@@ -2995,6 +2995,36 @@ video {
   background: #11151b;
 }
 
+.council-evidence-editor {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  border: 0;
+}
+.council-evidence-editor legend { margin-bottom: 8px; font-weight: 600; }
+.council-evidence-editor label { display: grid; gap: 4px; color: var(--muted); }
+.council-evidence-editor textarea {
+  width: 100%;
+  resize: vertical;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: #0a1014;
+  color: var(--text);
+  font: inherit;
+}
+.council-evidence-editor details button {
+  display: block;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  margin-top: 6px;
+}
+.analyst-consent > button { justify-self: start; }
+.analyst-consent .hint { margin: 0; }
+.council-evidence,
 .analyst-consent pre {
   max-height: 180px;
   margin: 0;

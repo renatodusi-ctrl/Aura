@@ -46,6 +46,7 @@ try {
   const simpleJob = createAnalyzeJob("Progressive simple council stops after one round");
   const simpleOutput = await runAnalysts({
     jobId: simpleJob.id,
+    context: { findings: ["Duas propostas de implementação do painel precisam de revisão."] },
     consent: { gemini: true, grok: true },
     bins: {
       gemini: createFakeAnalyst("gemini", response("Ship the smallest safe change.", "high")),
@@ -70,6 +71,7 @@ try {
   const dissentJob = createAnalyzeJob("Progressive dissent council opens second round");
   const dissentOutput = await runAnalysts({
     jobId: dissentJob.id,
+    context: { findings: ["Duas propostas de implementação do painel precisam de revisão."] },
     consent: { gemini: true, grok: true },
     bins: {
       gemini: createFakeAnalyst("gemini", response("Implement the HUD now.", "high")),

@@ -158,6 +158,7 @@ try {
   jobIds.push(missingJob.id);
   const missing = await runAnalysts({
     jobId: missingJob.id,
+    context,
     consent: { gemini: true },
     bins: { gemini: "__aura_missing_gemini_binary__" },
     timeoutMs: 1000
@@ -169,6 +170,7 @@ try {
 
   const recovered = await runAnalysts({
     jobId: missingJob.id,
+    context,
     consent: { gemini: true },
     bins: { gemini: fakeGemini },
     timeoutMs: 5000
@@ -197,6 +199,7 @@ try {
   jobIds.push(cancelAnalystJob.id);
   const runningAnalyst = runAnalysts({
     jobId: cancelAnalystJob.id,
+    context,
     consent: { gemini: true },
     bins: { gemini: hangingGemini },
     timeoutMs: 5000
