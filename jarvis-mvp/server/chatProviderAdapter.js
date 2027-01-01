@@ -1,3 +1,4 @@
+import { claudeResult, readOnlyClaudeArgs } from "./claudeProtocol.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -52,7 +53,9 @@ export async function runChatProvider({ provider, model, text, providerStatus = 
   const config = providerConfig(selected, prompt, selectedModel);
   const result = await runProviderCommand(config);
   const rawOutput = [result.stdout, result.stderr, result.lastMessage].filter(Boolean).join("\n").trim();
-  const reply = extractProviderReply(selected, result.lastMessage || result.stdout);
+  const routed = selected === "openrouter" ? claudeResult(result) : null;
+  if (routed?.error) throw new Error("OpenRouter falhou (" + routed.error + ").");
+  const reply = routed?.reply ?? extractProviderReply(selected, result.lastMessage || result.stdout);
 
   try {
     recordProviderRun({
@@ -167,15 +170,8 @@ function providerConfig(provider, prompt, model) {
     return {
       label: "OpenRouter",
       bin: process.env.AURA_OPENROUTER_BIN || "openrouter",
-      args: [
-        "chat",
-        "--no-stream",
-        "--output",
-        "json",
-        "--model",
-        model,
-        prompt
-      ],
+      args: ["code", ...readOnlyClaudeArgs(model)],
+      input: prompt,
       env: envForAnalyst("openrouter"),
       model
     };
@@ -295,34 +291,7 @@ function extractProviderReply(provider, output) {
   if (!text) {
     return "";
   }
-  if (provider === "openrouter") {
-    const parsed = parseJsonObject(text);
-    const choices = parsed?.choices;
-    return parsed?.reply ||
-      parsed?.message?.content ||
-      parsed?.content ||
-      (Array.isArray(choices) ? choices[0]?.message?.content || choices[0]?.text : "") ||
-      text;
-  }
   return text;
-}
-
-function parseJsonObject(text) {
-  const candidates = [
-    String(text || "").trim(),
-    String(text || "").match(/\{[\s\S]*\}/)?.[0]
-  ].filter(Boolean);
-  for (const candidate of candidates) {
-    try {
-      const value = JSON.parse(candidate);
-      if (value && typeof value === "object") {
-        return value;
-      }
-    } catch {
-      // Try next candidate.
-    }
-  }
-  return null;
 }
 
 function writePromptFile(prefix, prompt) {

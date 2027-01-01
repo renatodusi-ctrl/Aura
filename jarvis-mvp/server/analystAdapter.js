@@ -1,3 +1,4 @@
+import { claudeResult, readOnlyClaudeArgs } from "./claudeProtocol.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -81,15 +82,7 @@ const DEFAULT_ANALYSTS = Object.freeze({
     binEnv: "AURA_OPENROUTER_BIN",
     bin: "openrouter",
     versionArgs: ["version"],
-    args: (prompt) => [
-      "chat",
-      "--no-stream",
-      "--output",
-      "json",
-      "--model",
-      process.env.AURA_OPENROUTER_MODEL || process.env.OPENROUTER_MODEL || "~openai/gpt-latest",
-      prompt
-    ]
+    args: () => ["code", ...readOnlyClaudeArgs(process.env.AURA_OPENROUTER_MODEL || process.env.OPENROUTER_MODEL)]
   }
 });
 
@@ -246,11 +239,11 @@ export async function healthCheckAnalyst(name, { bin, cwd = process.cwd(), timeo
     cwd,
     timeoutMs,
     envForAnalyst(name),
-    jobId ? { jobId, name, stage: "health-check" } : {}
+    { jobId, name, stage: "health-check", input: HEALTH_CHECK_PROMPT }
   );
   const output = [result.stdout, result.stderr].filter(Boolean).join("\n").trim();
   const normalized = normalizeAnalystResponse(output);
-  const usable = result.exitCode === 0 && normalized.validSchema === true;
+  const usable = !result.errorCode && result.exitCode === 0 && normalized.validSchema === true;
   const reason = usable ? "" : reasonForAnalystFailure(name, result, output, normalized);
   if (!usable && result.cancelled !== true) {
     openAnalystCircuit(name, reason, { stage: "health-check", timeoutMs });
@@ -452,7 +445,7 @@ export async function runAnalysts({
         job.workspace,
         remainingTimeout(deadline, providerTimeoutMs),
         envForAnalyst(name),
-        { jobId: job.id, name, stage: "initial-analysis" }
+        { jobId: job.id, name, stage: "initial-analysis", input: prompt }
       );
     } finally {
       removeAnalystPromptFile(promptFile);
@@ -467,7 +460,7 @@ export async function runAnalysts({
     }
     const output = [result.stdout, result.stderr].filter(Boolean).join("\n").trim();
     const normalized = normalizeAnalystResponse(output);
-    const error = result.exitCode === 0 && normalized.validSchema
+    const error = !result.errorCode && result.exitCode === 0 && normalized.validSchema
       ? null
       : reasonForAnalystFailure(name, result, output, normalized);
     if (error && !result.cancelled) {
@@ -503,7 +496,7 @@ export async function runAnalysts({
         model: health?.model || health?.version || name,
         source: `${displayName(name)} CLI`,
         operation: "council.initial-analysis",
-        outputText: output,
+        outputText: result.usage ? JSON.stringify({ usage: result.usage }) : output,
         metadata: { jobId: job.id, round: 1, demo: Boolean(job.metadata?.demo) }
       });
     } catch {
@@ -588,7 +581,7 @@ export async function runAnalysts({
             job.workspace,
             remainingTimeout(deadline, providerTimeoutMs),
             envForAnalyst(name),
-            { jobId: job.id, name, stage: `dissent-review:${round}` }
+            { jobId: job.id, name, stage: `dissent-review:${round}`, input: prompt }
           );
         } finally {
           removeAnalystPromptFile(promptFile);
@@ -605,7 +598,7 @@ export async function runAnalysts({
 
         const output = [result.stdout, result.stderr].filter(Boolean).join("\n").trim();
         const normalized = normalizeAnalystResponse(output);
-        const error = result.exitCode === 0 && normalized.validSchema
+        const error = !result.errorCode && result.exitCode === 0 && normalized.validSchema
           ? null
           : reasonForAnalystFailure(name, result, output, normalized);
 
@@ -632,7 +625,7 @@ export async function runAnalysts({
             model: previous.detection?.model || previous.detection?.version || name,
             source: `${displayName(name)} CLI`,
             operation: `council.dissent-review:${round}`,
-            outputText: output,
+            outputText: result.usage ? JSON.stringify({ usage: result.usage }) : output,
             metadata: { jobId: job.id, round, demo: Boolean(job.metadata?.demo) }
           });
         } catch {
@@ -1189,6 +1182,7 @@ function reasonForAnalystFailure(name, result = {}, output = "", normalized = {}
   if (result.timedOut) {
     return `${displayName(name)} nao respondeu dentro do limite.`;
   }
+  if (result.errorCode) return displayName(name) + " falhou (" + result.errorCode + ").";
   const text = String(output || "").trim();
   const lower = text.toLowerCase();
   if (lower.includes("fetch failed") || lower.includes("network")) {
@@ -1240,6 +1234,13 @@ function captureCommand(command, args, cwd, timeoutMs = 300000, extraEnv = {}, o
       if (active && jobId) {
         unregisterActiveAnalystProcess(jobId, active);
       }
+      if (analystName === "openrouter" && options.input && !result.cancelled) {
+        const parsed = claudeResult(result);
+        result.usage = parsed.usage;
+        result.stdout = parsed.reply;
+        result.stderr = "";
+        if (parsed.error) result.errorCode = parsed.error;
+      }
       resolve(result);
     };
 
@@ -1268,7 +1269,8 @@ function captureCommand(command, args, cwd, timeoutMs = 300000, extraEnv = {}, o
         detached: process.platform !== "win32",
         windowsHide: true
       });
-      child.stdin?.end();
+      child.stdin?.on("error", () => {}); // Early CLI exit is handled on close.
+      child.stdin?.end(analystName === "openrouter" ? options.input : undefined);
       if (jobId) {
         active = {
           child,

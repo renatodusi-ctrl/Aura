@@ -61,7 +61,7 @@ Gemini runs with `--approval-mode plan`.
 
 Grok runs with `--prompt-file`, `--no-alt-screen`, `--no-plan`, `--disable-web-search`, `--no-subagents`, `--output-format json`, `--json-schema` and `--max-turns` from `AURA_GROK_MAX_TURNS` or `8`.
 
-OpenRouter runs through `openrouter chat --no-stream --output json`.
+OpenRouter runs through `openrouter code --print --output-format json (brief via stdin, tools disabled)`.
 
 Before the real brief is dispatched, each selected analyst must pass a short JSON health-check. The adapter records the shared evidence brief, health-check events and each analyst response as job artifacts. Health-check failures open a short in-memory circuit breaker so AURA does not keep calling a provider that just failed. A successful Conselho run can then be synthesized into a `debate-synthesis` artifact for a visible recommendation.
 

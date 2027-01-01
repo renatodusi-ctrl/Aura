@@ -33,6 +33,15 @@ if(tool==='gh'&&args[0]==='auth'&&args[1]==='token'){
  const login=args[args.indexOf('--user')+1];
  if(['fixture-fusion','fixture-claro'].includes(login)){console.log(login);process.exit(0);}process.exit(1);
 }
+if(tool==='openrouter'&&args[0]==='version'){console.log('proxy fixture');process.exit(0);}
+if(tool==='openrouter'){
+ const input=(await import('node:fs')).readFileSync(0,'utf8');
+ if(args[0]!=='code'||!args.includes('--print')||!args.includes('--tools')||!args.includes('json')||!input)process.exit(2);
+ if(input.includes('fixture-help')){console.log('Usage: openrouter [command]');process.exit(0);}
+ const result=args.includes('--model')?'Resposta do proxy':JSON.stringify({findings:['router'],risks:[],open_questions:[],recommendation:'revisar',confidence:'high'});
+ console.log('Executing claude command');
+ console.log(JSON.stringify({type:'result',result,is_error:false}));process.exit(0);
+}
 if(tool==='codex'&&args[0]==='--version'){console.log('codex-cli fixture');process.exit(0);}
 if(tool==='gemini'&&args[0]==='--version'){console.log('gemini fixture');process.exit(0);}
 if(tool==='gemini'&&args[0]==='-p'){
@@ -57,6 +66,8 @@ for (const name of ["gh", "codex", "gemini", "grok", "openrouter"]) {
 process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
 process.env.AURA_CODEX_BIN = "codex";
 process.env.AURA_GEMINI_BIN = "gemini";
+process.env.AURA_OPENROUTER_BIN = "openrouter";
+process.env.AURA_CHAT_MODELS_OPENROUTER = "vendor/model";
 process.env.AURA_ENABLE_EXTERNAL_CHAT = "1";
 process.env.AURA_CHAT_MODELS_GEMINI = "fixture-a,fixture-b";
 for (const key of Object.keys(process.env)) if (/(?:TOKEN|API_KEY)$/.test(key)) delete process.env[key];

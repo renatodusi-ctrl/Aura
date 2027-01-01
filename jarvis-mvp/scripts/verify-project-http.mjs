@@ -32,9 +32,13 @@ try {
   assert.equal(reply.provider, chatInput.provider);
   await request("/api/local/chat", { ...chatInput, model: "unlisted" }, 502);
   await request("/api/local/chat", { ...chatInput, attachments: [{ name: "private" }] }, 400);
+  const routed = { provider: "openrouter", model: "vendor/model", text: "olá" };
+  assert.equal((await request("/api/local/chat", routed)).reply, "Resposta do proxy");
+  const help = await request("/api/local/chat", { ...routed, text: "fixture-help" }, 502);
+  assert.doesNotMatch(help.error, /usage:/i);
   const review = await request("/api/jobs", { goal: "Revisar evidências", mode: "analyze", policyLevel: "read" }, 201);
   const route = '/api/jobs/' + review.job.id;
-  const consent = { gemini: true };
+  const consent = { gemini: true, openrouter: true };
   for (const context of [
     undefined, null, {}, [], { files: [], findings: [], attempted: [] },
     { findings: ["  ", "Not provided"] }, { attempted: [false] },
@@ -61,6 +65,7 @@ try {
   assert.match(preview.brief, /fields: findings, risks/);
   const result = await request(route + "/analysts/run", { consent, context: { ...context, constraints: [] } });
   assert.equal(result.job.status, "done");
+  assert.deepEqual(result.analysts.find(a => a.name === "openrouter").response.findings, ["router"]);
   assert.equal(result.brief, preview.brief);
   assert.deepEqual(result.context, context);
   const stored = await request(route);
