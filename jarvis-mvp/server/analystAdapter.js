@@ -14,11 +14,10 @@ import {
   updateJobStatus
 } from "./memory.js";
 import { recordProviderRun } from "./costTelemetry.js";
-import { envForAnalyst, filteredToolEnv, killProcessTree, prepareToolSpawn } from "./processTools.js";
+import { envForAnalyst, filteredToolEnv, stopProcessTree, waitForStoppedGroup, prepareToolSpawn } from "./processTools.js";
 import { redactText } from "./redaction.js";
 
 const HEALTH_CHECK_TIMEOUT_MS = 30000;
-const ANALYST_KILL_GRACE_MS = 2500;
 const ANALYST_CIRCUIT_OPEN_MS = Number.parseInt(process.env.AURA_ANALYST_CIRCUIT_MS || "", 10) || 180000;
 const MAX_FILE_EVIDENCE_BYTES = 6000;
 const MAX_FILE_EVIDENCE_TOTAL_BYTES = 18000;
@@ -166,10 +165,12 @@ function formatEvidenceBrief(job, { files, findings, attempted }, fileEvidence, 
   ].join("\n");
 }
 
-export async function detectAnalyst(name, { bin } = {}) {
+export async function detectAnalyst(name, { bin, jobId } = {}) {
   const config = analystConfig(name);
   const resolvedBin = bin || process.env[config.binEnv] || config.bin;
-  const result = await captureCommand(resolvedBin, config.versionArgs, process.cwd(), 5000, envForAnalyst(name));
+  const result = await captureCommand(resolvedBin, config.versionArgs, process.cwd(), 5000,
+    envForAnalyst(name), { jobId, name, stage: "detection" });
+  if (result.cancelled) return { name, available: false, cancelled: true };
   if (result.errorCode === "ENOENT") {
     return {
       name,
@@ -228,7 +229,8 @@ export async function healthCheckAnalyst(name, { bin, cwd = process.cwd(), timeo
     };
   }
 
-  const detection = await detectAnalyst(name, { bin });
+  const detection = await detectAnalyst(name, { bin, jobId });
+  if (detection.cancelled) return { ...detection, check: { cancelled: true } };
   if (!detection.available) {
     return {
       ...detection,
@@ -289,27 +291,35 @@ export function cancelAnalystJobProcess(jobId) {
     return false;
   }
 
-  for (const entry of active) {
-    entry.cancelled = true;
-    recordJobEvent(entry.jobId, "analyst.cancel_requested", `${displayName(entry.name)} cancellation requested.`, {
-      name: entry.name,
-      stage: entry.stage
-    });
-    killProcessTree(entry.child);
-    entry.hardTimeout = entry.hardTimeout || setTimeout(() => {
-      entry.finish({
-        exitCode: null,
-        signal: "SIGTERM",
-        timedOut: false,
-        cancelled: true,
-        stdout: entry.stdout(),
-        stderr: entry.stderr(),
-        errorCode: "CANCELLED"
-      });
-    }, ANALYST_KILL_GRACE_MS);
-  }
-
+  for (const entry of active) requestAnalystStop(entry);
   return true;
+}
+
+function requestAnalystStop(entry) {
+  if (!entry.stop) {
+    recordJobEvent(entry.jobId, "analyst.cancel_requested", "Encerramento solicitado.", {
+      name: entry.name, stage: entry.stage
+    });
+    entry.stopRequested = true;
+    entry.stop = stopProcessTree(entry.child).then(status => {
+      const report = { jobId: entry.jobId, name: entry.name, stage: entry.stage, pid: entry.child.pid, status };
+      recordJobEvent(entry.jobId, "analyst.stop_observed", "Estado observado do processo.", report);
+      if (status === "failed") entry.stop = null;
+      else entry.cancelled = true;
+      return report;
+    });
+  }
+  return entry.stop;
+}
+
+export function stopJobAnalysts(jobId) {
+  return Promise.all([...(activeAnalystProcesses.get(Number(jobId)) || [])].map(requestAnalystStop));
+}
+
+export function analystProcessRows() {
+  return [...activeAnalystProcesses.values()].flatMap(group => [...group].filter(entry => !entry.cancelled).map(entry => ({
+    jobId: entry.jobId, name: entry.name, stage: entry.stage, pid: entry.child.pid, stopping: Boolean(entry.stop)
+  })));
 }
 
 export function hasActiveAnalystJobProcess(jobId) {
@@ -412,7 +422,12 @@ export async function runAnalysts({
     }
 
     const detectionStarted = Date.now();
-    const detection = await detectAnalyst(name, { bin: bins[name] });
+    const detection = await detectAnalyst(name, { bin: bins[name], jobId: job.id });
+    if (detection.cancelled) {
+      recordAnalystOutcome(job.id, name, "cancelled", { stage: "detection" });
+      cancelled = true;
+      break;
+    }
     recordJobEvent(job.id, "analyst.detected", `${displayName(name)} detection completed.`, detection);
 
     if (!detection.available) {
@@ -431,6 +446,7 @@ export async function runAnalysts({
     });
     recordJobEvent(job.id, "analyst.health_checked", `${displayName(name)} usability check completed.`, health);
     if (health.check?.cancelled) {
+      if (health.cancelled) recordAnalystOutcome(job.id, name, "cancelled", { stage: "detection" });
       cancelled = true;
       break;
     }
@@ -1236,7 +1252,7 @@ function captureCommand(command, args, cwd, timeoutMs = 300000, extraEnv = {}, o
     let settled = false;
     let child;
     let active = null;
-    let hardTimeout = null;
+
     const jobId = options.jobId ? Number(options.jobId) : null;
     const analystName = options.name || "analyst";
     const stage = options.stage || "command";
@@ -1244,13 +1260,16 @@ function captureCommand(command, args, cwd, timeoutMs = 300000, extraEnv = {}, o
     const started = Date.now();
     const claudeProtocol = analystName === "openrouter" || analystName === "claude";
 
-    const finish = (result) => {
+    const finish = async (result) => {
       if (settled) {
         return;
       }
       settled = true;
       clearTimeout(timeout);
-      clearTimeout(hardTimeout);
+      if (active?.stopRequested) {
+        await waitForStoppedGroup(active);
+        result.cancelled = active.cancelled;
+      }
       if (active && jobId) {
         unregisterActiveAnalystProcess(jobId, active);
       }
@@ -1261,7 +1280,7 @@ function captureCommand(command, args, cwd, timeoutMs = 300000, extraEnv = {}, o
         result.stderr = "";
         if (parsed.error) result.errorCode = parsed.error;
       }
-      if (analystName === "claude" && jobId) {
+      if (analystName === "claude" && jobId && options.input) {
         const valid = result.exitCode === 0 && !result.errorCode && !result.cancelled && normalizeAnalystResponse(result.stdout).validSchema;
         recordJobEvent(jobId, "claude.measurement", "Claude CLI", {
           stage, durationMs: Date.now() - started,
@@ -1281,10 +1300,8 @@ function captureCommand(command, args, cwd, timeoutMs = 300000, extraEnv = {}, o
           timeoutMs: safeTimeoutMs
         });
       }
-      killProcessTree(child);
-      hardTimeout = setTimeout(() => {
-        finish({ exitCode: null, signal: "SIGTERM", timedOut, cancelled: active?.cancelled === true, stdout, stderr, errorCode: "TIMEOUT" });
-      }, ANALYST_KILL_GRACE_MS);
+      // Do not report completion or drop the process until the CLI actually closes.
+      void stopProcessTree(child);
     }, safeTimeoutMs);
 
     try {
@@ -1310,10 +1327,7 @@ function captureCommand(command, args, cwd, timeoutMs = 300000, extraEnv = {}, o
           name: analystName,
           stage,
           cancelled: false,
-          hardTimeout: null,
-          stdout: () => stdout,
-          stderr: () => stderr,
-          finish
+          stop: null
         };
         registerActiveAnalystProcess(jobId, active);
         recordJobEvent(jobId, "analyst.process_started", `${displayName(analystName)} process started.`, {

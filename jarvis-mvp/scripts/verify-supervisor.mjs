@@ -1,3 +1,6 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { stopProcessTree } from "../server/processTools.js";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { config } from "../server/config.js";
@@ -71,4 +74,25 @@ try {
     cleanup.prepare("DELETE FROM jobs WHERE id = ?").run(id);
   }
   cleanup.close();
+}
+
+assert.equal(await stopProcessTree(null), "absent");
+const signals = [];
+assert.equal(await stopProcessTree({}, {
+  alive: () => true, kill: (_, signal) => signals.push(signal), graceMs: 0
+}), "failed");
+assert.deepEqual(signals, ["SIGTERM", "SIGKILL"]);
+
+if (process.platform !== "win32") {
+  // Parent exits on TERM. Its child ignores TERM and has independent pipes.
+  const tree = spawn(process.execPath, ["-e", `
+    const child = require("node:child_process").spawn(process.execPath, ["-e",
+      'process.on("SIGTERM",()=>{}); process.send("ready"); setTimeout(()=>process.exit(),10000)'
+    ], { stdio: ["ignore","ignore","ignore","ipc"] });
+    child.on("message", () => process.send(child.pid));
+    setTimeout(() => process.exit(), 10000);
+  `], { detached: true, stdio: ["ignore", "ignore", "ignore", "ipc"] });
+  const [descendant] = await once(tree, "message");
+  assert.equal(await stopProcessTree(tree), "terminated");
+  assert.throws(() => process.kill(descendant, 0), { code: "ESRCH" });
 }

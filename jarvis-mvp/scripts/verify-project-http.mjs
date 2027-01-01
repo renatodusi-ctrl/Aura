@@ -96,6 +96,32 @@ try {
   assert.equal(failed.events.filter(event => event.type === "claude.measurement").at(-1).data.outcome, "failure");
   await request(permission, { enabled: false });
   await request("/api/jobs/" + (await claudeJob("Revogado")).id + "/analysts/run", payload, 400);
+  const hanging = await claudeJob("fixture-stale");
+  const ongoing = request("/api/jobs/" + hanging.id + "/analysts/run", {
+    context: { findings: ["O analista deixou de responder."] }, consent: { gemini: true, grok: true }
+  });
+  let live;
+  for (let i = 0; i < 80; i++) {
+    const jobs = (await request("/api/jobs")).jobs;
+    live = jobs.find(job => job.id === hanging.id);
+    if (live.stale) break;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  assert.ok(live.stale && live.hasActiveProcess);
+  const pid = live.activeProcesses[0].pid;
+  assert.equal(live.activeProcesses[0].name, "gemini");
+  assert.doesNotThrow(() => process.kill(pid, 0));
+  assert.equal((await request("/api/jobs/cancel-stale", { jobIds: [] })).count, 0);
+  const stopped = await request("/api/jobs/cancel-stale", { jobIds: [hanging.id] });
+  assert.equal(stopped.outcomes.find(item => item.pid === pid).status, "terminated");
+  assert.equal(stopped.count, 1);
+  assert.equal(stopped.processes.length, 0);
+  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+  const ended = await ongoing;
+  assert.equal(ended.job.status, "cancelled");
+  assert.ok(!ended.events.some(event => event.type === "analyst.started" && event.data.name === "grok"));
+  assert.equal((await request("/api/jobs")).processes.length, 0);
+  assert.equal((await request("/api/jobs/cancel-stale", {})).count, 0);
   const { projects } = await request("/api/projects");
   const fusion = projects.find(project => project.accountId === "fusion");
   const claro = projects.find(project => project.accountId === "claro");

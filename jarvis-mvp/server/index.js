@@ -45,13 +45,13 @@ import {
 import { getLocalContext, listTools, runTool } from "./tools.js";
 import { evaluateJobPolicy, normalizePolicyLevel, POLICY_LEVELS } from "./policy.js";
 import { createSessionToken, isAllowedOrigin, isProtectedApiPath, validateSessionRequest } from "./httpSecurity.js";
-import { activeJobProcessSummary, cancelJobProcess } from "./supervisor.js";
+import { activeJobProcessSummary, cancelJobProcess, stopSupervisedJob } from "./supervisor.js";
 import { detectCodex, runCodexAsk, runCodexImplement } from "./codexAdapter.js";
 import {
   activeAnalystProcessSummary,
   analystCircuitState,
   prepareAnalystEvidence,
-  cancelAnalystJobProcess,
+  cancelAnalystJobProcess, analystProcessRows, stopJobAnalysts,
   resetAnalystCircuit,
   runAnalysts
 } from "./analystAdapter.js";
@@ -243,7 +243,7 @@ async function route(req, res) {
   }
 
   if (url.pathname === "/api/jobs" && method === "GET") {
-    const processSummary = activeJobProcessSummary();
+    const processSummary = allJobProcesses();
     const jobs = listJobs(limitFromQuery(url, 50))
       .map(job => enrichJobExecutionView(job, processSummary.jobs));
     return sendJson(res, 200, {
@@ -255,18 +255,26 @@ async function route(req, res) {
   }
 
   if (url.pathname === "/api/jobs/cancel-stale" && method === "POST") {
-    const now = Date.now();
-    const stale = listJobs(200).filter((job) => job.status === "running" && (!Number.isFinite(Date.parse(job.updatedAt)) || now - Date.parse(job.updatedAt) > 10 * 60 * 1000));
-    const cancelled = [];
-    for (const job of stale) {
-      cancelJobProcess(job.id);
-      cancelled.push(updateJobStatus(job.id, "cancelled", {
-        summary: "Cancelada automaticamente: sem progresso ha mais de 10 minutos.",
-        error: "stale_progress"
-      }));
+    const { jobIds } = await readJson(req);
+    if (jobIds !== undefined && (!Array.isArray(jobIds) || !jobIds.every(Number.isSafeInteger))) {
+      return sendJson(res, 400, { error: "Lista de demandas inválida." });
     }
-    const processSummary = activeJobProcessSummary();
-    return sendJson(res, 200, { cancelled, count: cancelled.length, processes: processSummary.jobs, processSummary });
+    const candidates = jobIds ? [...new Set(jobIds)].map(getJob).filter(Boolean) : listJobs(200);
+    const stale = candidates.filter(job => enrichJobExecutionView(job, []).stale);
+    const reports = await Promise.all(stale.map(async job => {
+      const [analysts, supervisor] = await Promise.all([stopJobAnalysts(job.id), stopSupervisedJob(job.id)]);
+      const rows = supervisor ? [...analysts, supervisor] : analysts;
+      if (!rows.length) rows.push({ jobId: job.id, name: "CLI", status: "absent" });
+      recordJobEvent(job.id, "job.stop_observed", "Resultado do cancelamento.", { processes: rows });
+      const current = getJob(job.id);
+      if (current.status === "running" && !rows.some(row => row.status === "failed")) {
+        updateJobStatus(job.id, "cancelled", { summary: "Cancelada por falta de progresso.", error: "stale_progress" });
+      }
+      return rows;
+    }));
+    const cancelled = stale.map(job => getJob(job.id)).filter(job => job.status === "cancelled");
+    const processSummary = allJobProcesses();
+    return sendJson(res, 200, { cancelled, count: cancelled.length, outcomes: reports.flat(), processes: processSummary.jobs, processSummary });
   }
 
   if (url.pathname === "/api/jobs" && method === "POST") {
@@ -820,8 +828,13 @@ function encodeWebSocketFrame(data, opcode = 0x1) {
 }
 
 
+function allJobProcesses() {
+  const jobs = [...activeJobProcessSummary().jobs, ...analystProcessRows()];
+  return { total: jobs.length, jobs };
+}
+
 function enrichJobExecutionView(job, activeProcesses) {
-  const updatedAtMs = Date.parse(job.updatedAt);
+  const updatedAtMs = Date.parse(String(job.updatedAt).replace(/^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)$/, "$1T$2Z"));
   const stale = job.status === "running" && (!Number.isFinite(updatedAtMs) || Date.now() - updatedAtMs > 10 * 60 * 1000);
   const processes = activeProcesses.filter((item) => Number(item.jobId) === Number(job.id));
   return {

@@ -4,7 +4,7 @@ import {
   recordJobEvent,
   updateJobStatus
 } from "./memory.js";
-import { filteredToolEnv, killProcessTree, prepareToolSpawn } from "./processTools.js";
+import { filteredToolEnv, killProcessTree, stopProcessTree, waitForStoppedGroup, prepareToolSpawn } from "./processTools.js";
 
 const activeProcesses = new Map();
 const OUTPUT_CHUNK_LIMIT = 12000;
@@ -88,8 +88,9 @@ export async function runJobCommand({
       child.stdin?.end();
     }
 
-    child.on("close", (exitCode, signal) => {
+    child.on("close", async (exitCode, signal) => {
       clearTimeout(active.timeout);
+      if (active.stopRequested) await waitForStoppedGroup(active);
       activeProcesses.delete(job.id);
 
       let finalJob;
@@ -155,10 +156,23 @@ export function cancelJobProcess(jobId) {
     return false;
   }
 
-  active.cancelled = true;
-  recordJobEvent(active.jobId, "process.cancel_requested", "Process cancellation requested.", {});
-  killProcessTree(active.child);
+  void stopSupervisedJob(jobId);
   return true;
+}
+
+export async function stopSupervisedJob(jobId) {
+  const active = activeProcesses.get(Number(jobId));
+  if (!active) return null;
+  if (!active.stop) {
+    recordJobEvent(active.jobId, "process.cancel_requested", "Process cancellation requested.", {});
+    active.stopRequested = true;
+    active.stop = stopProcessTree(active.child).then(status => {
+      if (status === "failed") active.stop = null;
+      else active.cancelled = true;
+      return { jobId, name: "supervisor", pid: active.child.pid, status };
+    });
+  }
+  return active.stop;
 }
 
 export function hasActiveJobProcess(jobId) {
