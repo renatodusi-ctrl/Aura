@@ -62,8 +62,12 @@ try {
   const help = await request("/api/local/chat", { ...routed, text: "fixture-help" }, 502);
   assert.match(help.error, /CLI_HELP/);
   const grokChat = { provider: "grok", model: "grok-fixture", text: "olá" };
-  assert.equal((await request("/api/local/chat", grokChat)).reply, "Grok plain fixture");
-  await request("/api/local/chat", { ...grokChat, text: "fixture-fail" }, 502);
+  assert.equal((await request("/api/local/chat", grokChat)).reply, "Grok fixture");
+  for (const text of ["fixture-fail", "fixture-log"]) {
+    const failure = await request(chatPath, { ...grokChat, text }, 502);
+    assert.match(failure.error, /falha ao obter a resposta/);
+    assert.doesNotMatch(failure.error, /diagnostic|stderr|stack/);
+  }
   const review = await request("/api/jobs", { goal: "Revisar evidências", mode: "analyze", policyLevel: "read" }, 201);
   const route = '/api/jobs/' + review.job.id;
   const consent = { gemini: true, openrouter: true, grok: true };
@@ -206,14 +210,14 @@ try {
   assert.equal(external.liveStatusAvailable, false);
   const chat = await request("/api/local/chat", { text: "Mostre o status dos trabalhos no Codex" });
   assert.ok(chat.reply.includes("tarefas externas"));
-  const textImport = await request("/api/local/chat", { text: "Adicione a issue 8 na fila de Claro/project" });
-  assert.equal(textImport.queue.accountId, "claro");
-  const textPause = await request("/api/local/chat", { text: "Pause a issue 8 na fila de Claro/project" });
-  assert.equal(textPause.queue.state, "paused");
-  await request("/api/local/chat", { text: "Aura, nao retome a issue 8 na fila de Claro/project" });
-  assert.equal((await request(`/api/project-queue?project=${claro.id}`)).items.find(item => item.issueNumber === 8).state, "paused");
-  await request("/api/local/chat", { text: "Retome a issue 8 na fila de Claro/project" });
-  const textPrepare = await request("/api/local/chat", { text: "Prepare a issue 8 de Claro/project" });
+  for (const text of ["Adicione a issue 8 na fila de Claro/project", "Pause a issue 7 na fila de Claro/project",
+    "Prepare a issue 7 de Claro/project", "guardar segredo", "crie uma task para a plataforma testar", "criar demanda teste",
+    "cancelar demanda " + prepared.job.id, "desenvolva a task 1"]) {
+    assert.match((await request(chatPath, { text, requestedBy: "voice" })).reply, /somente leitura/);
+  }
+  assert.equal((await request(`/api/project-queue?project=${claro.id}`)).items.length, 1);
+  const imported = await request("/api/github/issues/8/import-task", { projectId: claro.id }, 201);
+  const textPrepare = await request("/api/project-queue/" + imported.queue.id, { action: "develop" }, 202);
   assert.equal(textPrepare.job.status, "awaiting_confirm");
   assert.equal(textPrepare.job.metadata.github.login, "fixture-claro");
   console.log("Project HTTP integration passed: account routing, queues, preparation, confirmation and Codex history.");
