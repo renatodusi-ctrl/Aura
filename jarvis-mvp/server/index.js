@@ -66,6 +66,7 @@ import { codexActivityPayload, listLocalFolder, localRootsPayload } from "./loca
 import { mappedAccounts, projectCatalog, projectById, projectExecutionEnv } from "./projectAccounts.js";
 import { projectQueueTool, geminiProjectQueueTool } from "./projectVoiceTools.js";
 import { buildProviderWallet, loadQuotaConfig, saveQuotaConfig, weekWindow } from "./costQuotas.js"
+import { chatProviderOptions, normalizeChatProvider, runChatProvider } from "./chatProviderAdapter.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -145,6 +146,7 @@ async function route(req, res) {
       jobHistoryRetentionDays: config.jobHistoryRetentionDays,
       jobExportDir: config.jobExportDir,
       providers,
+      chatProviders: chatProviderOptions(providers),
       memory: getStatus(),
       persistentMemory: persistentMemorySummary(),
       operations: {
@@ -418,7 +420,24 @@ async function route(req, res) {
   }
 
   if (url.pathname === "/api/local/chat" && method === "POST") {
-    return sendJson(res, 200, await localChat(await readJson(req)));
+    const body = await readJson(req);
+    if (body.provider && body.provider !== "local") {
+      if (process.env.AURA_ENABLE_EXTERNAL_CHAT !== "1") {
+        return sendJson(res, 403, { error: "Conversa externa desativada neste servidor." });
+      }
+      if (normalizeChatProvider(body.provider) === "local") {
+        return sendJson(res, 400, { error: "Provedor de conversa inválido." });
+      }
+      if (body.attachments?.length) {
+        return sendJson(res, 400, { error: "Este canal externo ainda não aceita anexos." });
+      }
+      try {
+        return sendJson(res, 200, await localChat(body));
+      } catch {
+        return sendJson(res, 502, { error: "A IA ou o modelo selecionado não respondeu. Confira a configuração." });
+      }
+    }
+    return sendJson(res, 200, await localChat(body));
   }
 
   if (url.pathname === "/api/realtime/token" && method === "GET") {
@@ -855,7 +874,7 @@ function keyStatus(provider, envName, configured, source) {
 function openRouterCostKeyStatus() {
   const envName = configuredEnvName(["OPENROUTER_API_KEY", "OPENROUTE_API_KEY"]);
   const hasEnvKey = Boolean(process.env.OPENROUTER_API_KEY || process.env.OPENROUTE_API_KEY);
-  const hasCli = commandAvailable(process.env.AURA_OPENROUTER_BIN || "openrouter", ["--version"]);
+  const hasCli = commandAvailable(process.env.AURA_OPENROUTER_BIN || "openrouter", ["version"]);
   return {
     provider: "OpenRouter",
     envName,
@@ -1850,9 +1869,26 @@ async function localChat(body) {
   const lower = text.toLowerCase();
   const attachments = Array.isArray(body.attachments) ? body.attachments : [];
   const activeJob = normalizeActiveJob(body.activeJob);
+  const chatProvider = normalizeChatProvider(body.provider || "local");
 
   if (!text) {
     return { reply: "Diga o que voce quer fazer." };
+  }
+
+  if (chatProvider !== "local") {
+    const providers = await getProviderPreflight();
+    const result = await runChatProvider({
+      provider: chatProvider,
+      model: body.model,
+      text,
+      providerStatus: providers
+    });
+    return {
+      reply: result.reply,
+      provider: result.provider,
+      providerLabel: result.providerLabel,
+      model: result.model
+    };
   }
 
   rememberPreference(text, body.requestedBy || "text");
@@ -2691,7 +2727,7 @@ async function getProviderPreflight() {
       label: "OpenRouter",
       role: "analyst",
       bin: process.env.AURA_OPENROUTER_BIN || "openrouter",
-      args: ["--version"]
+      args: ["version"]
     },
     codex: {
       name: "codex",

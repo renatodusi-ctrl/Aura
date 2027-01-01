@@ -54,6 +54,8 @@ const state = {
   microphoneMuted: false,
   costRequest: 0,
   composerIntent: "chat",
+  chatProvider: localStorage.getItem("aura.chatProvider") || "local",
+  chatModels: loadJsonSetting("aura.chatModels", {}),
   taskExecutor: "codex",
   taskExecutors: {},
   attachments: [],
@@ -107,6 +109,8 @@ const els = {
   localForm: document.querySelector("#local-form"),
   localInput: document.querySelector("#local-input"),
   localSubmitButton: document.querySelector("#local-submit-button"),
+  chatProviderSelect: document.querySelector("#chat-provider-select"),
+  chatModelSelect: document.querySelector("#chat-model-select"),
   voicePanel: document.querySelector(".voice-panel"),
   auraCoreButton: document.querySelector("#aura-core"),
   auraCoreCanvas: document.querySelector("#aura-core-canvas"),
@@ -187,7 +191,7 @@ async function init() {
 
   bindEvents();
   initAuraCore();
-  await refreshJobs();
+  await refreshAll();
   renderRoutine();
   setInterval(() => {
     refreshJobs().catch((error) => logEvent("jobs.refresh.failed", { error: error.message }));
@@ -285,6 +289,13 @@ function bindEvents() {
       return;
     }
     const messageText = text || "Analise os anexos enviados.";
+    if (state.composerIntent === "chat" && state.chatProvider !== "local") {
+      if (attachments.length) {
+        appendMessage("system", "Este canal externo ainda não aceita anexos. Remova os arquivos ou use a AURA local.");
+        return;
+      }
+      if (!window.confirm(`Enviar apenas esta mensagem para ${state.chatProvider} · ${selectedChatModel()}?\n\n${messageText}`)) return;
+    }
     await withBusyButton(els.localSubmitButton, "Enviando", async () => {
       els.localInput.value = "";
       clearAttachments();
@@ -295,19 +306,22 @@ function bindEvents() {
         return;
       }
 
-      if (state.realtime?.sendText(messageText, attachments)) {
-        return;
-      }
-
       const response = await api("/api/local/chat", {
         method: "POST",
         body: {
           text: messageText,
+          provider: state.chatProvider,
+          model: selectedChatModel(),
           attachments: attachments.map(attachmentSummary),
-          activeJob: activeJobSummary()
+          activeJob: state.chatProvider === "local" ? activeJobSummary() : null
         }
+      }).catch(error => {
+        appendMessage("system", error.message);
+        if (!els.localInput.value) els.localInput.value = text;
+        return null;
       });
-      appendMessage("assistant", response.reply);
+      if (!response) return;
+      appendMessage("assistant", response.reply, [], response.providerLabel ? { label: response.providerLabel, model: response.model } : null);
       if (response.job?.id) {
         state.selectedJobId = response.job.id;
       }
@@ -328,6 +342,18 @@ function bindEvents() {
       state.composerIntent = button.dataset.composerIntent;
       renderComposerIntents();
     });
+  });
+
+  els.chatProviderSelect?.addEventListener("change", () => {
+    state.chatProvider = els.chatProviderSelect.value || "local";
+    localStorage.setItem("aura.chatProvider", state.chatProvider);
+    renderChatModelSelect();
+    renderComposerIntents();
+  });
+  els.chatModelSelect?.addEventListener("change", () => {
+    state.chatModels[state.chatProvider] = els.chatModelSelect.value || "local";
+    localStorage.setItem("aura.chatModels", JSON.stringify(state.chatModels));
+    renderComposerIntents();
   });
 
   els.attachmentInput.addEventListener("change", async () => {
@@ -609,6 +635,7 @@ async function refreshAll() {
   renderCodexActivity();
   renderCommandBrief();
   renderVoiceMetrics();
+  renderChatProviderSelect();
   renderIntegrations();
   renderScreenPerceptionStatus();
   renderLocalContextSummary();
@@ -1319,8 +1346,71 @@ function renderComposerIntents() {
   };
   els.localSubmitButton.textContent = submitLabels[state.composerIntent] || "Enviar";
   els.localInput.placeholder = placeholders[state.composerIntent] || placeholders.chat;
+  if (els.chatProviderSelect) {
+    els.chatProviderSelect.disabled = state.composerIntent !== "chat";
+    els.chatProviderSelect.title = state.composerIntent === "chat"
+      ? "Modelo que respondera a conversa escrita"
+      : "Disponivel somente no modo Conversar";
+  }
+  if (els.chatModelSelect) {
+    els.chatModelSelect.disabled = state.composerIntent !== "chat" || state.chatProvider === "local";
+    els.chatModelSelect.title = state.composerIntent === "chat"
+      ? "Modelo usado pela IA selecionada"
+      : "Disponivel somente no modo Conversar";
+  }
   renderCommandBrief();
   updateComposerValidation();
+}
+
+function renderChatProviderSelect() {
+  if (!els.chatProviderSelect) {
+    return;
+  }
+  const options = state.status?.chatProviders || [
+    { id: "local", label: "AURA local", available: true, detail: "Resposta local" }
+  ];
+  const selected = options.some((item) => item.id === state.chatProvider && item.available) ? state.chatProvider : "local";
+  state.chatProvider = selected;
+  els.chatProviderSelect.replaceChildren(...options.map((provider) => {
+    const option = document.createElement("option");
+    option.value = provider.id;
+    option.textContent = provider.available === false ? `${provider.label} indisponivel` : provider.label;
+    option.disabled = provider.available === false;
+    option.title = provider.detail || "";
+    return option;
+  }));
+  els.chatProviderSelect.value = selected;
+  renderChatModelSelect();
+  renderComposerIntents();
+}
+
+function renderChatModelSelect() {
+  if (!els.chatModelSelect) {
+    return;
+  }
+  const provider = chatProviderOption(state.chatProvider);
+  const models = provider?.models?.length ? provider.models : [{ id: "local", label: "Local" }];
+  const stored = state.chatModels[state.chatProvider] || models[0].id;
+  const selected = models.some((item) => item.id === stored) ? stored : models[0].id;
+  state.chatModels[state.chatProvider] = selected;
+  els.chatModelSelect.replaceChildren(...models.map((model) => {
+    const option = document.createElement("option");
+    option.value = model.id;
+    option.textContent = model.label || model.id;
+    option.title = model.id;
+    return option;
+  }));
+  els.chatModelSelect.value = selected;
+  els.chatModelSelect.disabled = state.composerIntent !== "chat" || state.chatProvider === "local";
+}
+
+function chatProviderOption(providerId) {
+  const providers = state.status?.chatProviders || [];
+  return providers.find((item) => item.id === providerId) || null;
+}
+
+function selectedChatModel() {
+  return els.chatModelSelect?.value || state.chatModels[state.chatProvider] || "local";
 }
 
 function renderIntegrations() {
@@ -5835,7 +5925,7 @@ function appendAssistantDelta(delta) {
   body.textContent = redactClientText(`${body.textContent}${delta}`);
 }
 
-function appendMessage(role, text, attachments = []) {
+function appendMessage(role, text, attachments = [], meta = null) {
   document.querySelector("#conversation-empty")?.remove();
   const item = document.createElement("article");
   item.className = `message ${role}`;
@@ -5849,6 +5939,12 @@ function appendMessage(role, text, attachments = []) {
   content.className = "message-content";
   const label = document.createElement("strong");
   label.textContent = labelForRole(role);
+  if (meta?.label) {
+    const source = document.createElement("small");
+    source.className = "message-source";
+    source.textContent = meta.model ? `${meta.label} · ${meta.model}` : meta.label;
+    label.append(source);
+  }
   const body = document.createElement("p");
   body.textContent = redactClientText(text);
   content.append(label, body);

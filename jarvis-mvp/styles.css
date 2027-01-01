@@ -1681,10 +1681,19 @@ h2 {
 }
 
 .message strong {
-  display: block;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
   margin-bottom: 4px;
   color: var(--gold-2);
   font-size: 13px;
+}
+
+.message-source {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
 }
 
 .message.user strong {
@@ -1698,7 +1707,7 @@ h2 {
 .composer,
 .inline-form {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(120px, 160px) minmax(150px, 210px) minmax(0, 1fr) auto;
   gap: 8px;
 }
 
@@ -1725,6 +1734,36 @@ h2 {
   height: 1px;
   opacity: 0;
   pointer-events: none;
+}
+
+.chat-provider-control,
+.chat-model-control {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #10141a;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.chat-provider-control select,
+.chat-model-control select {
+  width: 100%;
+  min-width: 0;
+  min-height: 30px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+}
+
+.chat-provider-control:has(select:disabled),
+.chat-model-control:has(select:disabled) {
+  opacity: .55;
 }
 
 .attachment-tray {

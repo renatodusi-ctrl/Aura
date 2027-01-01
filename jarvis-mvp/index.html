@@ -4,8 +4,8 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>AURA Cockpit</title>
-    <link rel="stylesheet" href="/styles.css">
-    <link rel="stylesheet" href="/cockpit.css">
+    <link rel="stylesheet" href="/styles.css?v=sprint01-chat-1">
+    <link rel="stylesheet" href="/cockpit.css?v=sprint01-chat-1">
   </head>
   <body>
     <main class="shell">
@@ -100,6 +100,22 @@
               <label class="attach-button" title="Anexar imagem ou audio">
               <input id="attachment-input" type="file" accept="image/*,audio/*" multiple>
                 <span class="ui-icon" data-icon="paperclip" aria-hidden="true"></span>
+              </label>
+              <label class="chat-provider-control" title="Modelo da conversa escrita">
+                <span>IA</span>
+                <select id="chat-provider-select" aria-label="Modelo da conversa escrita">
+                  <option value="local" selected>AURA local</option>
+                  <option value="codex">Codex</option>
+                  <option value="gemini">Gemini</option>
+                  <option value="grok">Grok</option>
+                  <option value="openrouter">OpenRouter</option>
+                </select>
+              </label>
+              <label class="chat-model-control" title="Modelo da IA selecionada">
+                <span>Modelo</span>
+                <select id="chat-model-select" aria-label="Modelo da IA selecionada">
+                  <option value="local" selected>Local</option>
+                </select>
               </label>
               <input id="local-input" type="text" autocomplete="off" aria-label="Mensagem para AURA" placeholder="Converse com a AURA...">
               <button id="local-submit-button" type="submit">Enviar</button>
@@ -331,6 +347,6 @@
       </section>
     </main>
 
-    <script type="module" src="/app.js"></script>
+    <script type="module" src="/app.js?v=sprint01-chat-1"></script>
   </body>
 </html>
