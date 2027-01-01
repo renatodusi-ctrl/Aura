@@ -20,7 +20,7 @@ let serverProcess;
 
 initMemory();
 
-try {
+async function startServer() {
   serverProcess = spawn(process.execPath, ["server/index.js"], {
     cwd: root,
     env: {
@@ -34,7 +34,10 @@ try {
   const stderr = [];
   serverProcess.stderr.on("data", (chunk) => stderr.push(String(chunk)));
   await waitForServer(base, stderr);
+}
 
+try {
+  await startServer();
   const rejectedOrigin = await fetch(`${base}/api/session`, {
     headers: { Origin: "https://evil.example" }
   });
@@ -154,6 +157,22 @@ try {
   const listed = await request("/api/jobs?limit=5", { headers });
   assert.equal(listed.status, 200);
   assert.ok(listed.data.jobs.some((job) => job.id === created.data.job.id));
+  assert.ok(Array.isArray(listed.data.processes));
+  assert.deepEqual(listed.data.processes, listed.data.processSummary.jobs);
+  assert.equal(listed.data.processSummary.total, listed.data.processes.length);
+
+  serverProcess.kill();
+  await once(serverProcess, "exit");
+  await startServer();
+  headers["X-AURA-Session"] = (await (await fetch(`${base}/api/session`)).json()).token;
+  const restarted = await request("/api/jobs?limit=5", { headers });
+  assert.equal(restarted.status, 200);
+  const persisted = restarted.data.jobs.find(job => job.id === created.data.job.id);
+  assert.equal(persisted.goal, created.data.job.goal);
+  assert.equal(persisted.status, created.data.job.status);
+  assert.deepEqual(persisted.activeProcesses, []);
+  assert.equal(persisted.hasActiveProcess, false);
+  assert.equal(restarted.data.processSummary.total, 0);
 
   const screenEvidenceDenied = await request(`/api/jobs/${created.data.job.id}/screen-evidence`, {
     method: "POST",

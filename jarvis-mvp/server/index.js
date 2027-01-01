@@ -231,10 +231,13 @@ async function route(req, res) {
   }
 
   if (url.pathname === "/api/jobs" && method === "GET") {
-    const jobs = listJobs(limitFromQuery(url, 50)).map(enrichJobExecutionView);
+    const processSummary = activeJobProcessSummary();
+    const jobs = listJobs(limitFromQuery(url, 50))
+      .map(job => enrichJobExecutionView(job, processSummary.jobs));
     return sendJson(res, 200, {
       jobs,
-      processes: activeJobProcessSummary(),
+      processes: processSummary.jobs,
+      processSummary,
       staleCount: jobs.filter((job) => job.stale).length
     });
   }
@@ -250,7 +253,8 @@ async function route(req, res) {
         error: "stale_progress"
       }));
     }
-    return sendJson(res, 200, { cancelled, count: cancelled.length, processes: activeJobProcessSummary() });
+    const processSummary = activeJobProcessSummary();
+    return sendJson(res, 200, { cancelled, count: cancelled.length, processes: processSummary.jobs, processSummary });
   }
 
   if (url.pathname === "/api/jobs" && method === "POST") {
@@ -787,10 +791,10 @@ function encodeWebSocketFrame(data, opcode = 0x1) {
 }
 
 
-function enrichJobExecutionView(job) {
+function enrichJobExecutionView(job, activeProcesses) {
   const updatedAtMs = Date.parse(job.updatedAt);
   const stale = job.status === "running" && (!Number.isFinite(updatedAtMs) || Date.now() - updatedAtMs > 10 * 60 * 1000);
-  const processes = activeJobProcessSummary().filter((item) => Number(item.jobId) === Number(job.id));
+  const processes = activeProcesses.filter((item) => Number(item.jobId) === Number(job.id));
   return {
     ...job,
     stale,
