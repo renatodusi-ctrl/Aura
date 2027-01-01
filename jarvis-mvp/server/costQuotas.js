@@ -39,7 +39,11 @@ export function loadQuotaConfig() {
 }
 
 export function saveQuotaConfig(patch = {}) {
-  const next = normalizeQuotaConfig({ ...loadQuotaConfig(), ...patch, providers: { ...loadQuotaConfig().providers, ...(patch.providers || {}) } });
+  const current = loadQuotaConfig();
+  const providers = Object.fromEntries(PROVIDERS.map(id =>
+    [id, { ...current.providers[id], ...patch.providers?.[id] }]
+  ));
+  const next = normalizeQuotaConfig({ ...current, ...patch, providers });
   fs.mkdirSync(DATA_DIR, { recursive: true });
   fs.writeFileSync(QUOTA_FILE, `${JSON.stringify(next, null, 2)}\n`, "utf8");
   return next;
@@ -49,7 +53,7 @@ export function normalizeQuotaConfig(raw = {}) {
   const providers = {};
   for (const id of PROVIDERS) {
     const incoming = raw.providers?.[id] || {};
-    const limitKind = incoming.limitKind === "tokens" ? "tokens" : "usd";
+    const limitKind = incoming.limitKind === "tokens" || incoming.limitKind === "usd" ? incoming.limitKind : DEFAULT_QUOTAS.providers[id].limitKind;
     providers[id] = {
       limitKind,
       limitValue: clampNumber(incoming.limitValue, DEFAULT_QUOTAS.providers[id].limitValue)
