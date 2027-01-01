@@ -32,10 +32,14 @@ try {
   assert.equal(reply.provider, chatInput.provider);
   await request("/api/local/chat", { ...chatInput, model: "unlisted" }, 502);
   await request("/api/local/chat", { ...chatInput, attachments: [{ name: "private" }] }, 400);
+  const denied = await request("/api/local/chat", { ...chatInput, text: "sem acesso" }, 502);
+  assert.match(denied.error, /Gemini .*fixture-b .*modelo indisponível/);
+  assert.match((await request("/api/local/chat", { ...chatInput, model: "grok-fixture" }, 502)).error, /catálogo/);
+  assert.match((await request("/api/local/chat", { provider: "local", text: "oi", attachments: [{ name: "teste.png" }] })).reply, /não processados/);
   const routed = { provider: "openrouter", model: "vendor/model", text: "olá" };
   assert.equal((await request("/api/local/chat", routed)).reply, "Resposta do proxy");
   const help = await request("/api/local/chat", { ...routed, text: "fixture-help" }, 502);
-  assert.doesNotMatch(help.error, /usage:/i);
+  assert.match(help.error, /CLI_HELP/);
   const grokChat = { provider: "grok", model: "grok-fixture", text: "olá" };
   assert.equal((await request("/api/local/chat", grokChat)).reply, "Grok plain fixture");
   await request("/api/local/chat", { ...grokChat, text: "fixture-fail" }, 502);

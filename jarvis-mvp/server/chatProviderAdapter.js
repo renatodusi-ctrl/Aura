@@ -12,6 +12,8 @@ import { redactText } from "./redaction.js";
 const GROK_CHAT_FORMAT = "plain";
 const CHAT_TIMEOUT_MS = Number.parseInt(process.env.AURA_CHAT_PROVIDER_TIMEOUT_MS || "", 10) || 120000;
 const CHAT_PROVIDERS = new Set(["local", "codex", "gemini", "grok", "openrouter"]);
+export class ChatError extends Error {}
+
 export function normalizeChatProvider(value = "local") {
   const provider = String(value || "local").trim().toLowerCase();
   return CHAT_PROVIDERS.has(provider) ? provider : "local";
@@ -25,7 +27,7 @@ export function chatModelOptions(provider) {
 export function normalizeChatModel(provider, value = "") {
   const options = chatModelOptions(provider);
   const requested = String(value || "").trim();
-  if (!options.some(item => item.id === requested)) throw new Error("Modelo indisponível.");
+  if (!options.some(item => item.id === requested)) throw new ChatError("Modelo indisponível no catálogo de " + provider + ". Escolha outro modelo.");
   return requested;
 }
 
@@ -48,7 +50,7 @@ export async function runChatProvider({ provider, model, text, providerStatus = 
 
   const option = chatProviderOptions(providerStatus).find((item) => item.id === selected);
   if (option && option.available === false) {
-    throw new Error(`${option.label} indisponivel para conversa escrita: ${option.detail || "provider nao configurado"}.`);
+    throw new ChatError(`${option.label} indisponivel para conversa escrita: ${option.detail || "provider nao configurado"}.`);
   }
 
   const prompt = buildChatPrompt({ provider: selected, model: selectedModel, text });
@@ -56,7 +58,7 @@ export async function runChatProvider({ provider, model, text, providerStatus = 
   const result = await runProviderCommand(config);
   const rawOutput = [result.stdout, result.stderr, result.lastMessage].filter(Boolean).join("\n").trim();
   const routed = selected === "openrouter" ? claudeResult(result) : null;
-  if (routed?.error) throw new Error("OpenRouter falhou (" + routed.error + ").");
+  if (routed?.error) throw new ChatError("OpenRouter · " + selectedModel + " falhou (" + routed.error + ").");
   const reply = routed?.reply ?? extractProviderReply(selected, result.lastMessage || result.stdout);
 
   try {
@@ -77,11 +79,13 @@ export async function runChatProvider({ provider, model, text, providerStatus = 
     // Cost telemetry must not break written chat.
   }
 
-  if (selected === "grok" && (/^usage:\s*grok\b/im.test(reply) || result.exitCode !== 0)) {
-    throw new Error("Grok não respondeu no formato de conversa.");
-  }
-  if (result.exitCode !== 0 || !reply) {
-    throw new Error("Resposta de chat indisponível.");
+  const target = config.label + " · " + selectedModel;
+  if (result.timedOut) throw new ChatError(target + " excedeu o tempo de resposta.");
+  if (result.exitCode !== 0 || !reply || /^usage:\s*(grok|codex|gemini)\b/im.test(reply)) {
+    const reason = /model.{0,50}(not found|unavailable|unsupported|not available|denied|does not exist)|unknown model/i.test(rawOutput)
+      ? "modelo indisponível" : /401|authentication|unauthorized/i.test(rawOutput)
+        ? "falha de autenticação" : "falha ao obter a resposta";
+    throw new ChatError(target + " · " + reason + ". Nenhum outro provedor foi acionado.");
   }
 
   return {
@@ -205,14 +209,20 @@ function modelsFromEnv(provider) {
   if (!raw) {
     return [];
   }
+  const seen = new Set();
   return raw.split(/[;,]/)
     .map((entry) => entry.trim())
     .filter(Boolean)
     .map((entry) => {
-      const [id, label] = entry.split(":").map((part) => part.trim());
+      // OpenRouter uses suffixes such as :free as part of the model ID.
+      const [id, label] = entry.split(provider === "openrouter" ? /\s*\|\s*/ : /[:|]/, 2).map(part => part.trim());
       return { id, label: label || id };
     })
-    .filter((entry) => entry.id);
+    .filter(({ id }) => {
+      if (!/^[a-zA-Z0-9~][a-zA-Z0-9_./:~-]*$/.test(id) || seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
 }
 
 function runProviderCommand(config) {

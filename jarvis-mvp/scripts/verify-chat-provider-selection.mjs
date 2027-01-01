@@ -57,3 +57,6 @@ assert.equal(claudeResult({ exitCode: 0, stdout: "Usage: openrouter [command]" }
 assert.equal(claudeResult({ exitCode: 2, stdout: '{"result":"no"}', stderr: "error" }).error, "CLI_EXIT");
 assert.equal(claudeResult({ exitCode: 0, stdout: '{"result":"no","is_error":true}' }).error, "INVALID_RESULT");
 assert.equal(claudeResult({ exitCode: 1, stdout: '{"type":"result","is_error":true,"result":"API Error: 401"}' }).error, "AUTH_401");
+
+process.env.AURA_CHAT_MODELS_OPENROUTER = "org/model:free|Free,org/model:free, --bad, broken model";
+assert.deepEqual(chatModelOptions("openrouter"), [{id: "org/model:free", label: "Free"}]);

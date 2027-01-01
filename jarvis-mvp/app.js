@@ -302,10 +302,14 @@ function bindEvents() {
       updateComposerValidation();
       return;
     }
-    const messageText = text || "Analise os anexos enviados.";
+    if (state.composerIntent === "chat" && chatSelectionIssue()) {
+      updateComposerValidation();
+      return;
+    }
+    const messageText = text || "Anexo local sem análise de conteúdo.";
     if (state.composerIntent === "chat" && state.chatProvider !== "local") {
       if (attachments.length) {
-        appendMessage("system", "Este canal externo ainda não aceita anexos. Remova os arquivos ou use a AURA local.");
+        appendMessage("system", "Anexo não processado. Remova o arquivo para enviar somente texto.");
         return;
       }
       if (!window.confirm(`Enviar apenas esta mensagem para ${state.chatProvider} · ${selectedChatModel()}?\n\n${messageText}`)) return;
@@ -365,7 +369,7 @@ function bindEvents() {
     renderComposerIntents();
   });
   els.chatModelSelect?.addEventListener("change", () => {
-    state.chatModels[state.chatProvider] = els.chatModelSelect.value || "local";
+    state.chatModels[state.chatProvider] = els.chatModelSelect.value;
     localStorage.setItem("aura.chatModels", JSON.stringify(state.chatModels));
     renderComposerIntents();
   });
@@ -520,18 +524,22 @@ async function addAttachments(fileList) {
   const files = Array.from(fileList || []);
   for (const file of files) {
     if (!isSupportedAttachment(file)) {
-      appendMessage("system", `Anexo ignorado: ${file.name} nao e imagem nem audio.`);
+      appendMessage("system", `Anexo não processado · ${file.name} nao e imagem nem audio.`);
       continue;
     }
     if (file.size > 8 * 1024 * 1024) {
-      appendMessage("system", `Anexo ignorado: ${file.name} passa de 8 MB.`);
+      appendMessage("system", `Anexo não processado · ${file.name} passa de 8 MB.`);
       continue;
     }
     if (state.attachments.length >= 4) {
-      appendMessage("system", "Limite de 4 anexos por mensagem.");
+      appendMessage("system", `${file.name} · não processado. Limite de 4 anexos por mensagem.`);
       break;
     }
-    state.attachments.push(await fileToAttachment(file));
+    try {
+      state.attachments.push(await fileToAttachment(file));
+    } catch {
+      appendMessage("system", file.name + " · não processado por falha de leitura.");
+    }
   }
   renderAttachmentTray();
 }
@@ -1380,11 +1388,13 @@ function renderChatProviderSelect() {
   if (!els.chatProviderSelect) {
     return;
   }
-  const options = state.status?.chatProviders || [
+  const options = state.status?.chatProviders?.slice() || [
     { id: "local", label: "AURA local", available: true, detail: "Resposta local" }
   ];
-  const selected = options.some((item) => item.id === state.chatProvider && item.available) ? state.chatProvider : "local";
-  state.chatProvider = selected;
+  const selected = state.chatProvider;
+  if (!options.some(item => item.id === selected)) {
+    options.push({ id: selected, label: selected, available: false, models: [] });
+  }
   els.chatProviderSelect.replaceChildren(...options.map((provider) => {
     const option = document.createElement("option");
     option.value = provider.id;
@@ -1403,9 +1413,9 @@ function renderChatModelSelect() {
     return;
   }
   const provider = chatProviderOption(state.chatProvider);
-  const models = provider?.models?.length ? provider.models : [{ id: "local", label: "Local" }];
-  const stored = state.chatModels[state.chatProvider] || models[0].id;
-  const selected = models.some((item) => item.id === stored) ? stored : models[0].id;
+  const models = provider?.models || [];
+  const stored = state.chatModels[state.chatProvider] ?? models[0]?.id;
+  const selected = models.some(item => item.id === stored) ? stored : "";
   state.chatModels[state.chatProvider] = selected;
   els.chatModelSelect.replaceChildren(...models.map((model) => {
     const option = document.createElement("option");
@@ -1414,6 +1424,11 @@ function renderChatModelSelect() {
     option.title = model.id;
     return option;
   }));
+  if (!selected) {
+    const placeholder = new Option(models.length ? "Escolha um modelo" : "Sem modelos", "");
+    placeholder.disabled = true;
+    els.chatModelSelect.prepend(placeholder);
+  }
   els.chatModelSelect.value = selected;
   els.chatModelSelect.disabled = state.composerIntent !== "chat" || state.chatProvider === "local";
 }
@@ -1424,7 +1439,15 @@ function chatProviderOption(providerId) {
 }
 
 function selectedChatModel() {
-  return els.chatModelSelect?.value || state.chatModels[state.chatProvider] || "local";
+  return els.chatModelSelect?.value ?? state.chatModels[state.chatProvider] ?? "";
+}
+
+function chatSelectionIssue() {
+  if (state.composerIntent !== "chat" || state.chatProvider === "local") return "";
+  const provider = chatProviderOption(state.chatProvider);
+  if (!provider?.available) return (provider?.label || state.chatProvider) + " indisponível. " + (provider?.detail || "Escolha outra IA.");
+  if (!provider.models?.some(item => item.id === selectedChatModel())) return "Modelo indisponível. Escolha um modelo do catálogo atual.";
+  return "";
 }
 
 function renderIntegrations() {
@@ -5189,7 +5212,15 @@ function updateComposerValidation() {
     return;
   }
   const hasPayload = Boolean(els.localInput.value.trim()) || state.attachments.length > 0;
-  els.localSubmitButton.disabled = !hasPayload;
+  const notice = document.querySelector("#chat-notice");
+  const invalid = chatSelectionIssue();
+  const external = state.composerIntent === "chat" && state.chatProvider !== "local";
+  const hasAttachments = state.attachments.length > 0;
+  notice.textContent = [invalid, hasAttachments && (external
+    ? "Anexo não processado. O chat externo aceita apenas texto. Remova o arquivo para enviar."
+    : "Anexo não processado. Apenas os metadados serão enviados.")].filter(Boolean).join(" ");
+  notice.hidden = !notice.textContent;
+  els.localSubmitButton.disabled = !hasPayload || Boolean(invalid) || (external && hasAttachments) || els.localSubmitButton.hasAttribute("aria-busy");
   els.localSubmitButton.title = hasPayload ? "" : "Digite uma mensagem ou anexe um arquivo.";
 }
 
@@ -6120,7 +6151,7 @@ function renderMessageAttachments(attachments) {
       card.append(audio);
     }
     const caption = document.createElement("figcaption");
-    caption.textContent = redactClientText(`${attachment.kind}: ${attachment.name}`);
+    caption.textContent = redactClientText(`${attachment.name} · não processado · somente metadados`);
     card.append(caption);
     list.append(card);
   }
