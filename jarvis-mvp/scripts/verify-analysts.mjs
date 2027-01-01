@@ -50,6 +50,7 @@ try {
   assert.equal(normalized.confidence, "high");
   assert.equal(normalized.validSchema, true);
 
+  assert.equal(normalizeAnalystResponse("Grok plain fixture").validSchema, false);
   const wrapped = normalizeAnalystResponse(JSON.stringify({
     text: "{\"findings\":[\"wrapped finding\"],\"risks\":[],\"open_questions\":[],\"recommendation\":\"wrapped\",\"confidence\":\"medium\"}",
     structuredOutput: {
