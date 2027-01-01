@@ -58,7 +58,7 @@ import {
   runAnalysts
 } from "./analystAdapter.js";
 import { synthesizeDebate } from "./debateSynthesizer.js";
-import { handleVoiceIntent } from "./voiceIntents.js";
+import { handleVoiceIntent, parseVoiceIntent } from "./voiceIntents.js";
 import { buildVoiceHealth } from "./voiceHealth.js";
 import { getGitHubIssue, githubStatus, listGitHubIssues, setGitHubIssueState } from "./githubAdapter.js";
 import { listTerminalDiagnostics, runTerminalDiagnostic } from "./terminalAdapter.js";
@@ -489,7 +489,11 @@ async function scopedRoute(req, res, url, method) {
       }
     }
     if (url.pathname.endsWith("/preview")) return sendJson(res, 400, { error: "Escolha um destino externo." });
-    return sendJson(res, 200, await localChat(body));
+    try {
+      return sendJson(res, 200, await localChat(body));
+    } catch {
+      return sendJson(res, 502, { error: "Não consegui concluir a consulta local. Tente novamente." });
+    }
   }
 
   if (url.pathname === "/api/realtime/token" && method === "GET") {
@@ -1970,14 +1974,15 @@ async function localChat(body) {
     };
   }
 
-  rememberPreference(text, body.requestedBy || "text");
+  const readOnly = { reply: "A conversa é somente leitura. Consulte tarefas, demandas ou a fila aqui. Para alterar dados, use os controles do cockpit." };
+  rememberPreference(text, "text");
 
   if (/\bcodex\b/i.test(text) && /(?:quais|o que|status|andamento|liste|mostre|verifique|atividades)/i.test(text)) {
     const activity = await codexActivityPayload();
     const external = activity.external;
     return { reply: external.available
       ? [`Encontrei ${external.threads.length} tarefas externas do Codex nos projetos permitidos.`, external.note, ...external.threads.slice(0, 10).map(item => `${item.title} · ${item.project}: ${item.statusLabel}.`), `${activity.active.length} demandas internas abertas na AURA.`].join("\n")
-      : `Nao consegui consultar o historico externo do Codex. ${external.error}`, codexActivity: activity };
+      : `Nao consegui consultar o historico externo do Codex.`, codexActivity: activity };
   }
 
   if (/\b(?:github|issues?)\b/i.test(text) || (/\bfila\b/i.test(text) && /\b(?:projeto|fusion|claro|aura)\b/i.test(text))) {
@@ -1986,28 +1991,8 @@ async function localChat(body) {
     const candidates = catalog.projects.filter(project => project.repo && (projectText.includes(project.name.toLowerCase()) || projectText.includes(project.repo.toLowerCase())));
     if (candidates.length !== 1) return { reply: "Qual projeto voce quer consultar? Escolha a conta e o projeto na aba GitHub.", projects: catalog.projects.map(({ name, accountLabel, repo }) => ({ name, accountLabel, repo })) };
     const project = candidates[0];
-    const number = Number(text.match(/\bissue\s*#?\s*(\d+)\b/i)?.[1]);
-    const normalized = lower.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-    const enqueue = /\b(?:adicione|adicionar|inclua|incluir|coloque|importar|importe)\b/.test(normalized);
-    const action = /\b(?:prepare|preparar|desenvolva|desenvolver|execute|executar)\b/.test(normalized) ? "develop"
-      : /\b(?:pause|pausar)\b/.test(normalized) ? "pause"
-      : /\b(?:retome|retomar|recoloque|retornar)\b/.test(normalized) ? "resume"
-      : /\b(?:suba|cima)\b/.test(normalized) ? "up"
-      : /\b(?:desca|baixo)\b/.test(normalized) ? "down"
-      : /\b(?:retire|retirar|remova|remover)\b/.test(normalized) ? "remove" : null;
-    const directCommand = /^(?:aura[, :]+)?(?:por favor[, :]+)?(?:adicione|adicionar|inclua|incluir|coloque|importar|importe|prepare|preparar|desenvolva|desenvolver|execute|executar|pause|pausar|retome|retomar|recoloque|retornar|suba|desca|mova|retire|retirar|remova|remover)\b/.test(normalized);
-    if (number && (enqueue || action) && directCommand) {
-      try {
-        if (enqueue) {
-          const { issue } = await getGitHubIssue(number, { projectId: project.id });
-          const result = enqueueProjectIssue(project, issue);
-          return { ...result, project, reply: `Issue #${number} ${result.imported ? "adicionada" : "ja cadastrada"} na fila de ${project.name}, conta ${project.accountLabel}. Nenhuma execucao iniciada.` };
-        }
-        const entry = listProjectQueue(project.id).find(item => item.issueNumber === number);
-        if (!entry) return { reply: "Adicione essa issue a fila do projeto antes de alterar ou preparar sua execucao." };
-        const result = await changeProjectQueue(entry.id, { action, requestedBy: "text", executor: "codex" });
-        return { ...result, project, reply: result.reply || `Fila de ${project.name}, conta ${project.accountLabel}, atualizada. Nenhuma execucao iniciada.` };
-      } catch (error) { return { reply: error.message }; }
+    if (/\b(?:adicione|adicionar|inclua|incluir|coloque|importar|importe|prepare|preparar|desenvolva|desenvolver|execute|executar|pause|pausar|retome|retomar|recoloque|retornar|suba|desça|desca|mova|retire|retirar|remova|remover)\b/i.test(text)) {
+      return readOnly;
     }
     if (/\bfila\b/i.test(text)) {
       const rows = listProjectQueue(project.id);
@@ -2016,37 +2001,16 @@ async function localChat(body) {
     try {
       const result = await listGitHubIssues({ projectId: project.id, state: "open" });
       return { project, reply: [`${result.issues.length} issues abertas nesta consulta de ${project.name}, conta ${project.accountLabel}.${result.possiblyMore ? " Pode haver mais issues no repositorio." : ""}`, ...result.issues.slice(0, 12).map(issue => `#${issue.number}: ${issue.title}`)].join("\n") };
-    } catch (error) { return { reply: error.message }; }
+    } catch { return { reply: "Não consegui consultar as issues. Confira a integração do GitHub." }; }
   }
 
-  const developmentIntent = parseTaskDevelopmentIntent(text);
-  if (developmentIntent) {
-    return createDevelopmentJobFromTask(developmentIntent.taskId, {
-      requestedBy: "text",
-      source: "local-chat",
-      executor: developmentIntent.executor,
-      extraGoal: developmentIntent.extraGoal
-    });
+  if (parseTaskDevelopmentIntent(text) || parseTaskIntent(text, activeJob) || /^(lembrar|guardar)\s/i.test(text)) {
+    return readOnly;
   }
-
-  const taskIntent = parseTaskIntent(text, activeJob);
-  if (taskIntent) {
-    const task = addTask({ title: taskIntent.title });
-    return { reply: taskIntent.reply, task };
-  }
-
-  if (lower.startsWith("lembrar ") || lower.startsWith("guardar ")) {
-    const content = text.replace(/^(lembrar|guardar)\s+/i, "");
-    const memory = addMemory({ kind: memoryKindFromText(content), content });
-    return { reply: "Memoria guardada localmente.", memory };
-  }
-
-  const voiceIntent = handleVoiceIntent(text);
-  if (voiceIntent) {
-    if (voiceIntent.job) {
-      rememberJobEvent(voiceIntent.job, "voice");
-    }
-    return voiceIntent;
+  const intent = parseVoiceIntent(text);
+  if (intent) {
+    if (!["job.status", "job.decision", "job.blockers", "job.next_step"].includes(intent.type)) return readOnly;
+    return handleVoiceIntent(text);
   }
 
   if (/\b(?:agora|andamento|pendente|pendencias|pendências|o que estamos fazendo|o que esta acontecendo|o que está acontecendo|em aberto|fila)\b/i.test(text)) {
@@ -2066,9 +2030,7 @@ async function localChat(body) {
     };
   }
 
-  return {
-    reply: "Estou em modo local. Posso guardar memorias com \"guardar ...\", criar tasks com \"crie uma task para a plataforma ...\", desenvolver uma task com \"desenvolva a task 4\", criar demandas com \"criar demanda ...\", consultar com \"status da demanda 1\" e cancelar com \"cancelar demanda 1\"."
-  };
+  return readOnly;
 }
 
 function localWorkContinuity() {
@@ -2140,20 +2102,6 @@ function persistentMemoryLines(memory) {
     lines.push(`Decisao persistente: ${memory.decisions[0].content}`);
   }
   return lines.slice(0, 3);
-}
-
-function memoryKindFromText(text) {
-  const normalized = normalizeText(text);
-  if (/\b(?:prefiro|preferencia|preferência|gosto|quero manter|priorize)\b/.test(normalized)) {
-    return "preference";
-  }
-  if (/\b(?:projeto|repo|repositorio|workspace|pasta)\b/.test(normalized)) {
-    return "project";
-  }
-  if (/\b(?:decisao|decisão|decidimos|recomendacao|recomendação)\b/.test(normalized)) {
-    return "decision";
-  }
-  return "note";
 }
 
 function parseTaskDevelopmentIntent(text) {

@@ -36,10 +36,11 @@ if(tool==='gh'&&args[0]==='auth'&&args[1]==='token'){
 if(tool==='grok'){
  if(args[0]==='--version'){console.log('Grok fixture');process.exit(0);}
  const format=args[args.indexOf('--output-format')+1];
- if(format==='plain'&&args.includes('--model')&&!args.includes('--json-schema')){
+ if(format==='json'&&args.includes('--model')&&args.includes('--tools')&&args[args.indexOf('--tools')+1]===''&&args.includes('dontAsk')&&!args.includes('--json-schema')){
    const input=(await import('node:fs')).readFileSync(args[args.indexOf('--prompt-file')+1],'utf8');
-   if(input.includes('fixture-fail'))process.exit(7);
-   console.log('Grok plain fixture');process.exit(0);
+   if(input.includes('fixture-fail')){console.error('stderr diagnostic');process.exit(7);}
+   if(input.includes('fixture-log')){console.log('stack diagnostic');process.exit(0);}
+   console.log(JSON.stringify({text:'Grok fixture'}));process.exit(0);
  }
  if(format==='json'&&args.includes('--json-schema')){
    console.log(JSON.stringify({structuredOutput:{findings:['Grok JSON'],risks:[],open_questions:[],recommendation:'revisar',confidence:'medium'}}));process.exit(0);
@@ -81,7 +82,7 @@ if(tool==='gemini'&&args[0]==='-m'){
  if(!args.includes('plan')||!args.includes('-p')||args.some(a=>a.includes('private-job'))) process.exit(1);
  if(args[1]==='fixture-b'&&args.some(a=>a.includes('sem acesso'))){console.error('model not available');process.exit(3);}
  console.error('fixture diagnostics');
- console.log('fixture reply '+args[1]);process.exit(0);
+ console.log(JSON.stringify({response:'fixture reply '+args[1]}));process.exit(0);
 }
 if(tool==='codex'&&args[0]==='app-server'){
  const rl=readline.createInterface({input:process.stdin});

@@ -3,13 +3,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { DATA_DIR, ROOT_DIR } from "./config.js";
+import { randomUUID } from "node:crypto";
 import { recordProviderRun } from "./costTelemetry.js";
 import { envForAnalyst, filteredToolEnv, killProcessTree, prepareToolSpawn } from "./processTools.js";
 import { redactText } from "./redaction.js";
 
-// Grok headless chat is plain text. Council calls use their own JSON schema.
-const GROK_CHAT_FORMAT = "plain";
 const CHAT_TIMEOUT_MS = Number.parseInt(process.env.AURA_CHAT_PROVIDER_TIMEOUT_MS || "", 10) || 120000;
 const CHAT_PROVIDERS = new Set(["local", "codex", "gemini", "grok", "openrouter"]);
 export class ChatError extends Error {}
@@ -55,11 +53,17 @@ export async function runChatProvider({ provider, model, text, providerStatus = 
 
   const prompt = buildChatPrompt({ provider: selected, model: selectedModel, text });
   const config = providerConfig(selected, prompt, selectedModel);
-  const result = await runProviderCommand(config);
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "aura-chat-"));
+  let result;
+  try {
+    result = await runProviderCommand({ ...config, cwd });
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
   const rawOutput = [result.stdout, result.stderr, result.lastMessage].filter(Boolean).join("\n").trim();
   const routed = selected === "openrouter" ? claudeResult(result) : null;
   if (routed?.error) throw new ChatError("OpenRouter · " + selectedModel + " falhou (" + routed.error + ").");
-  const reply = routed?.reply ?? extractProviderReply(selected, result.lastMessage || result.stdout);
+  const reply = routed?.reply ?? extractProviderReply(selected, result);
 
   try {
     recordProviderRun({
@@ -115,14 +119,16 @@ function chatOption(id, label, status = {}) {
 
 function providerConfig(provider, prompt, model) {
   if (provider === "codex") {
-    const outputPath = path.join(DATA_DIR, `aura-chat-codex-${Date.now()}.txt`);
+    const outputPath = path.join(os.tmpdir(), `aura-chat-codex-${randomUUID()}.txt`);
     return {
       label: "Codex",
       bin: process.env.AURA_CODEX_BIN || "codex",
       args: [
         "exec",
-        "--cd",
-        ROOT_DIR,
+        "--ephemeral",
+        "--ignore-user-config",
+        "--skip-git-repo-check",
+        "-c", "mcp_servers={}",
         "--sandbox",
         "read-only",
         "--color",
@@ -144,7 +150,7 @@ function providerConfig(provider, prompt, model) {
     return {
       label: "Gemini",
       bin: process.env.AURA_GEMINI_BIN || "gemini",
-      args: ["-m", model, "-p", prompt, "--approval-mode", "plan", "--output-format", "text"],
+      args: ["-m", model, "-p", prompt, "--approval-mode", "plan", "--allowed-mcp-server-names", "aura-none", "--extensions", "none", "--output-format", "json"],
       env: envForAnalyst("gemini"),
       model
     };
@@ -159,13 +165,14 @@ function providerConfig(provider, prompt, model) {
         "--prompt-file",
         promptFile,
         "--no-alt-screen",
-        "--no-plan",
+        "--tools", "",
+        "--permission-mode", "dontAsk",
         "--disable-web-search",
         "--no-subagents",
         "--model",
         model,
         "--output-format",
-        GROK_CHAT_FORMAT,
+        "json",
         "--max-turns",
         process.env.AURA_GROK_MAX_TURNS || "8"
       ],
@@ -261,7 +268,7 @@ function runProviderCommand(config) {
       const env = filteredToolEnv(config.env || {});
       const prepared = prepareToolSpawn(config.bin, config.args, env);
       child = spawn(prepared.command, prepared.args, {
-        cwd: ROOT_DIR,
+        cwd: config.cwd,
         env,
         ...prepared.options,
         detached: process.platform !== "win32",
@@ -301,12 +308,17 @@ function runProviderCommand(config) {
   });
 }
 
-function extractProviderReply(provider, output) {
-  const text = String(output || "").trim();
-  if (!text) {
+function extractProviderReply(provider, result) {
+  // Never treat the CLI transcript or diagnostics as a model answer.
+  if (provider === "codex") return result.lastMessage.trim();
+  try {
+    const value = JSON.parse(result.stdout);
+    if (value.error || value.is_error) return "";
+    const answer = provider === "gemini" ? value.response : value.text;
+    return typeof answer === "string" ? answer.trim() : "";
+  } catch {
     return "";
   }
-  return text;
 }
 
 function writePromptFile(prefix, prompt) {
