@@ -80,7 +80,7 @@ const DEFAULT_ANALYSTS = Object.freeze({
   openrouter: {
     binEnv: "AURA_OPENROUTER_BIN",
     bin: "openrouter",
-    versionArgs: ["--version"],
+    versionArgs: ["version"],
     args: (prompt) => [
       "chat",
       "--no-stream",

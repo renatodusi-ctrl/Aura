@@ -34,6 +34,12 @@ if(tool==='gh'&&args[0]==='auth'&&args[1]==='token'){
  if(['fixture-fusion','fixture-claro'].includes(login)){console.log(login);process.exit(0);}process.exit(1);
 }
 if(tool==='codex'&&args[0]==='--version'){console.log('codex-cli fixture');process.exit(0);}
+if(tool==='gemini'&&args[0]==='--version'){console.log('gemini fixture');process.exit(0);}
+if(tool==='gemini'&&args[0]==='-m'){
+ if(!args.includes('plan')||!args.includes('-p')||args.some(a=>a.includes('private-job'))) process.exit(1);
+ console.error('fixture diagnostics');
+ console.log('fixture reply '+args[1]);process.exit(0);
+}
 if(tool==='codex'&&args[0]==='app-server'){
  const rl=readline.createInterface({input:process.stdin});
  rl.on('line',line=>{const m=JSON.parse(line);if(!m.id)return;
@@ -47,6 +53,9 @@ for (const name of ["gh", "codex", "gemini", "grok", "openrouter"]) {
 }
 process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
 process.env.AURA_CODEX_BIN = "codex";
+process.env.AURA_GEMINI_BIN = "gemini";
+process.env.AURA_ENABLE_EXTERNAL_CHAT = "1";
+process.env.AURA_CHAT_MODELS_GEMINI = "fixture-a,fixture-b";
 for (const key of Object.keys(process.env)) if (/(?:TOKEN|API_KEY)$/.test(key)) delete process.env[key];
 const { config, ensureRuntime } = await import(pathToFileURL(path.join(root, "server/config.js")));
 config.localReadRoots = [projectsRoot];

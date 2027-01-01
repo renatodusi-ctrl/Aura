@@ -30,6 +30,8 @@
     "lucide-static": "^1.41.0"
   },
   "verifySteps": [
+    "--check server/chatProviderAdapter.js",
+    "scripts/verify-chat-provider-selection.mjs",
     "scripts/verify-project-workspace.mjs",
     "scripts/verify-project-http.mjs",
     "scripts/verify-cockpit-state.mjs",

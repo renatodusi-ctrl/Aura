@@ -67,3 +67,16 @@ The standalone command writes `exports/jarvis-rubric-report.json`. Read `score` 
 - Add Playwright smoke tests.
 - Add API tests for task/memory CRUD.
 - Add Realtime event fixture tests.
+
+## Seletor de conversa escrita
+
+A suíte sobe um provedor simulado, envia uma mensagem para o segundo modelo e
+confere se o modelo selecionado, o texto de resposta e a separação da demanda
+ativa foram preservados. Também cobre modelo desconhecido e anexos recusados.
+
+A integração externa ainda está em validação. O servidor a mantém desligada por
+padrão. Em ambiente de teste, a opção depende de `AURA_ENABLE_EXTERNAL_CHAT=1`,
+de um CLI detectado e de uma lista explícita `AURA_CHAT_MODELS_<PROVEDOR>`
+com IDs separados por vírgula. O ambiente simulado usa `fixture-a,fixture-b`.
+A presença de um executável não confirma acesso aos modelos. Para o fluxo real
+ainda faltam homologar contratos, permissões e autorização por destino.

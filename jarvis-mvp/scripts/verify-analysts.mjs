@@ -250,6 +250,7 @@ function createFakeAnalyst(name) {
       "@echo off",
       `if "%1"=="--version" echo ${name} fake& exit /b 0`,
       `if "%1"=="-v" echo ${name} fake& exit /b 0`,
+      `if "%1"=="version" echo ${name} fake& exit /b 0`,
       "echo %* | findstr /C:\"approval-mode\" /C:\"permission-mode\" /C:\"no-plan\" /C:\"chat\" >nul",
       "if errorlevel 1 exit /b 2",
       `echo ${payload.replaceAll("\"", "\\\"")}`,
@@ -258,7 +259,7 @@ function createFakeAnalyst(name) {
   } else {
     fs.writeFileSync(scriptPath, [
       "#!/usr/bin/env sh",
-      "if [ \"$1\" = \"--version\" ] || [ \"$1\" = \"-v\" ]; then",
+      "if [ \"$1\" = \"--version\" ] || [ \"$1\" = \"-v\" ] || [ \"$1\" = \"version\" ]; then",
       `  echo '${name} fake'`,
       "  exit 0",
       "fi",
@@ -281,13 +282,14 @@ function createBadHealthAnalyst(name) {
     fs.writeFileSync(scriptPath, [
       "@echo off",
       `if "%1"=="--version" echo ${name} fake& exit /b 0`,
+      `if "%1"=="version" echo ${name} fake& exit /b 0`,
       "echo not-json",
       "exit /b 0"
     ].join("\r\n"));
   } else {
     fs.writeFileSync(scriptPath, [
       "#!/usr/bin/env sh",
-      "if [ \"$1\" = \"--version\" ]; then",
+      "if [ \"$1\" = \"--version\" ] || [ \"$1\" = \"version\" ]; then",
       `  echo '${name} fake'`,
       "  exit 0",
       "fi",
@@ -309,13 +311,14 @@ function createHangingAnalyst(name) {
     fs.writeFileSync(scriptPath, [
       "@echo off",
       `if "%1"=="--version" echo ${name} fake& exit /b 0`,
+      `if "%1"=="version" echo ${name} fake& exit /b 0`,
       `"${process.execPath}" -e "setTimeout(() => {}, 10000)"`,
       "exit /b 0"
     ].join("\r\n"));
   } else {
     fs.writeFileSync(scriptPath, [
       "#!/usr/bin/env sh",
-      "if [ \"$1\" = \"--version\" ]; then",
+      "if [ \"$1\" = \"--version\" ] || [ \"$1\" = \"version\" ]; then",
       `  echo '${name} fake'`,
       "  exit 0",
       "fi",

@@ -25,6 +25,13 @@ try {
   };
   assert.equal((await fetch(`${base}/api/projects`)).status, 401);
   assert.equal((await fetch(`${base}/data/project-accounts.json`)).status, 404);
+  const chatInput = { provider: "gemini", model: "fixture-b", text: "teste", activeJob: { id: 3, goal: "private-job" } };
+  const reply = await request("/api/local/chat", chatInput);
+  assert.equal(reply.reply, "fixture reply fixture-b");
+  assert.equal(reply.model, chatInput.model);
+  assert.equal(reply.provider, chatInput.provider);
+  await request("/api/local/chat", { ...chatInput, model: "unlisted" }, 502);
+  await request("/api/local/chat", { ...chatInput, attachments: [{ name: "private" }] }, 400);
   const { projects } = await request("/api/projects");
   const fusion = projects.find(project => project.accountId === "fusion");
   const claro = projects.find(project => project.accountId === "claro");
