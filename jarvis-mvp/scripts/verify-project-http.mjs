@@ -32,6 +32,40 @@ try {
   assert.equal(reply.provider, chatInput.provider);
   await request("/api/local/chat", { ...chatInput, model: "unlisted" }, 502);
   await request("/api/local/chat", { ...chatInput, attachments: [{ name: "private" }] }, 400);
+  const review = await request("/api/jobs", { goal: "Revisar evidências", mode: "analyze", policyLevel: "read" }, 201);
+  const route = '/api/jobs/' + review.job.id;
+  const consent = { gemini: true };
+  for (const context of [
+    undefined, null, {}, [], { files: [], findings: [], attempted: [] },
+    { findings: ["  ", "Not provided"] }, { attempted: [false] },
+    { files: "app.js" }, { files: ["missing-file.js", ".env", "../outside"] },
+    { files: ["app.js"], includeFileEvidence: false },
+    { findings: ["Memoria persistente (nota #1) considerada: texto"] }
+  ]) {
+    for (const action of ["preview", "run"]) {
+      const blocked = await request(route + "/analysts/" + action, { consent, context }, 400);
+      assert.match(blocked.error, /arquivo legível|lista de textos/);
+    }
+  }
+  const untouched = await request(route);
+  assert.equal(untouched.job.status, review.job.status);
+  assert.equal(untouched.artifacts.length, 0);
+  assert.ok(!untouched.events.some(event => event.type.startsWith("analyst")));
+  for (const context of [{ files: ["app.js"] }, { findings: ["Falha observada"] }, { attempted: ["Reiniciei o servidor"] }]) {
+    const preview = await request(route + "/analysts/preview", { context });
+    assert.deepEqual(preview.context, { files: [], findings: [], attempted: [], ...context });
+  }
+  const context = { files: ["app.js"], findings: ["A tela está vazia"], attempted: ["Atualizei a página"] };
+  const preview = await request(route + "/analysts/preview", { context });
+  assert.equal((await request(route)).artifacts.length, 0);
+  assert.match(preview.brief, /fields: findings, risks/);
+  const result = await request(route + "/analysts/run", { consent, context: { ...context, constraints: [] } });
+  assert.equal(result.job.status, "done");
+  assert.equal(result.brief, preview.brief);
+  assert.deepEqual(result.context, context);
+  const stored = await request(route);
+  assert.deepEqual(stored.job.metadata.context, context);
+  assert.deepEqual(stored.artifacts.find(item => item.kind === "evidence-brief").metadata.context, context);
   const { projects } = await request("/api/projects");
   const fusion = projects.find(project => project.accountId === "fusion");
   const claro = projects.find(project => project.accountId === "claro");

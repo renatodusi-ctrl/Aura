@@ -18,6 +18,7 @@ import {
 import { redactClientObject, redactClientText } from "./clientPrivacy.js";
 import { isDemoRecord, filterDemands, providerCostRows, costMeasurement, hasStaleProgress, voicePresence } from "./cockpitState.js";
 
+const evidenceDrafts = new Map();
 const state = {
   status: null,
   now: null,
@@ -1650,7 +1651,13 @@ function labelForCouncilPhase(phase) {
 
 function renderCouncil() {
   const briefing = document.querySelector("#council-briefing");
-  if (!briefing.contains(document.activeElement)) {
+  const evidenceVersion = JSON.stringify([
+    state.selectedJob?.id, state.selectedJob?.status, state.selectedJob?.updatedAt,
+    state.selectedJobArtifacts.map(item => item.id), state.memories.map(item => item.id),
+    defaultAnalystConsent()
+  ]);
+  if (briefing.dataset.version !== evidenceVersion) {
+    briefing.dataset.version = evidenceVersion;
     briefing.replaceChildren();
     if (state.selectedJob) {
       const heading = document.createElement("h3");
@@ -2674,6 +2681,17 @@ function renderActiveDemandCouncil(job) {
   if (councilDecision) {
     panel.append(councilDecision);
   }
+  const saved = job.metadata?.context;
+  if (job.metadata?.analystRun && saved && !canRunAnalystsJob(job)) {
+    const details = document.createElement("details");
+    const title = document.createElement("summary");
+    title.textContent = "Evidências enviadas ao Conselho";
+    const content = document.createElement("pre");
+    content.className = "council-evidence";
+    content.textContent = buildAnalystPreview(saved);
+    details.append(title, content);
+    panel.append(details);
+  }
   const analystConsent = renderAnalystConsent(job);
   const debateControls = renderDebateControls(job);
   if (analystConsent) {
@@ -3498,8 +3516,88 @@ function renderAnalystConsent(job) {
   const panel = document.createElement("div");
   panel.className = "analyst-consent";
 
+  const editor = document.createElement("fieldset");
+  editor.className = "council-evidence-editor";
+  const title = document.createElement("legend");
+  title.textContent = "Evidências para a análise";
+  editor.append(title);
+  panel.dataset.evidenceJob = job.id;
+  const draft = evidenceDrafts.get(job.id) || analystContext(job);
+  const feedback = document.createElement("p");
+  feedback.className = "hint";
+  feedback.setAttribute("role", "status");
   const preview = document.createElement("pre");
-  preview.textContent = buildAnalystPreview(job);
+  preview.hidden = true;
+  const check = document.createElement("button");
+  check.type = "button";
+  check.textContent = "Ver prévia";
+  const fields = [
+    ["findings", "Constatações", "O que você observou?"],
+    ["attempted", "Tentativas", "O que já foi testado?"],
+    ["files", "Arquivos do projeto", "Um caminho relativo por linha"]
+  ];
+  for (const [key, label, example] of fields) {
+    const field = document.createElement("label");
+    field.textContent = label;
+    const input = document.createElement("textarea");
+    input.rows = 2;
+    input.value = draft[key].join("\n");
+    input.dataset.evidence = key;
+    input.placeholder = example;
+    input.addEventListener("input", () => {
+      draft[key] = input.value.split(/\r?\n/).map(value => value.trim()).filter(Boolean);
+      evidenceDrafts.set(job.id, draft);
+      // Keep the inspector, history and Council editors in sync for this job only.
+      for (const peer of document.querySelectorAll(`[data-evidence-job="${job.id}"]`)) {
+        if (peer !== panel) peer.dispatchEvent(new CustomEvent("evidencechange", { detail: { key, value: input.value } }));
+      }
+      preview.hidden = true;
+      updateAnalystButton();
+    });
+    field.append(input);
+    editor.append(field);
+  }
+  panel.addEventListener("evidencechange", ({ detail: { key, value } }) => {
+    editor.querySelector(`[data-evidence="${key}"]`).value = value;
+    draft[key] = evidenceDrafts.get(job.id)[key];
+    preview.hidden = true;
+    updateAnalystButton();
+  });
+  const supplements = [...screenEvidenceContextForJob(), ...persistentMemoryContextForCouncil()];
+  if (supplements.length) {
+    const optional = document.createElement("details");
+    const label = document.createElement("summary");
+    label.textContent = "Contexto opcional para revisar e incluir";
+    optional.append(label);
+    for (const item of supplements) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = item;
+      button.addEventListener("click", () => {
+        const input = editor.querySelector('[data-evidence="findings"]');
+        input.value = [input.value, item.replace(/\s+/g, " ")].filter(Boolean).join("\n");
+        input.dispatchEvent(new Event("input"));
+        button.disabled = true;
+      });
+      optional.append(button);
+    }
+    editor.append(optional);
+  }
+  check.addEventListener("click", async () => {
+    const body = { context: mergeAnalystContext(draft, {}) };
+    const snapshot = JSON.stringify(draft);
+    try {
+      const result = await api('/api/jobs/' + job.id + '/analysts/preview', { method: "POST", body });
+      if (snapshot !== JSON.stringify(draft)) return;
+      preview.textContent = result.brief;
+      preview.hidden = false;
+      feedback.textContent = "Prévia local pronta. Nenhum analista foi acionado.";
+    } catch (error) {
+      if (snapshot !== JSON.stringify(draft)) return;
+      preview.hidden = true;
+      feedback.textContent = error.message;
+    }
+  });
 
   const controls = document.createElement("div");
   controls.className = "analyst-controls";
@@ -3528,9 +3626,9 @@ function renderAnalystConsent(job) {
   selectAvailable.textContent = "Selecionar disponiveis";
   selectAvailable.addEventListener("click", () => {
     const providers = state.status?.providers || {};
-    gemini.input.checked = providers.gemini?.available !== false;
-    grok.input.checked = providers.grok?.available !== false;
-    openrouter.input.checked = providers.openrouter?.available !== false;
+    gemini.input.checked = providers.gemini?.available === true;
+    grok.input.checked = providers.grok?.available === true;
+    openrouter.input.checked = providers.openrouter?.available === true;
     updateAnalystButton();
   });
   const runButton = document.createElement("button");
@@ -3538,7 +3636,13 @@ function renderAnalystConsent(job) {
   runButton.className = "primary";
   runButton.textContent = job.status === "needs_input" ? "Tentar novamente" : "Consultar Conselho";
   const updateAnalystButton = () => {
-    runButton.disabled = !gemini.input.checked && !grok.input.checked && !openrouter.input.checked;
+    const empty = !fields.some(([key]) => draft[key].length);
+    const noAnalyst = !gemini.input.checked && !grok.input.checked && !openrouter.input.checked;
+    runButton.disabled = empty || noAnalyst || runButton.hasAttribute("aria-busy");
+    check.disabled = empty;
+    feedback.textContent = empty
+      ? "Informe um arquivo legível, uma constatação ou uma tentativa."
+      : noAnalyst ? "Selecione ao menos um analista disponível." : "Revise o contexto antes de enviar.";
   };
   gemini.input.addEventListener("change", updateAnalystButton);
   grok.input.addEventListener("change", updateAnalystButton);
@@ -3553,16 +3657,20 @@ function renderAnalystConsent(job) {
       appendMessage("system", "Selecione ao menos um analista.");
       return;
     }
-    await withBusyButton(runButton, "Consultando", async () => runAnalystConsultation(job, consent, {}, Number(roundsSelect.value)));
+    await withBusyButton(runButton, "Consultando", async () => {
+      const error = await runAnalystConsultation(job, consent, {}, Number(roundsSelect.value), draft);
+      if (error) feedback.textContent = error;
+    });
+    if (runButton.isConnected && !fields.some(([key]) => draft[key].length)) updateAnalystButton();
   });
   updateAnalystButton();
 
   controls.append(gemini.label, grok.label, openrouter.label, rounds, selectAvailable, runButton);
-  panel.append(preview, controls);
+  panel.append(editor, feedback, check, preview, controls);
   return panel;
 }
 
-async function runAnalystConsultation(job, consent, extraContext = {}, maxRounds = 1) {
+async function runAnalystConsultation(job, consent, extraContext = {}, maxRounds = 1, context = analystContext(job)) {
   let result = null;
   const safeRounds = Math.max(1, Math.min(3, Number(maxRounds) || 1));
   try {
@@ -3570,7 +3678,7 @@ async function runAnalystConsultation(job, consent, extraContext = {}, maxRounds
       method: "POST",
       body: {
         consent,
-        context: mergeAnalystContext(analystContext(job), extraContext),
+        context: mergeAnalystContext(context, extraContext),
         synthesize: true,
         budget: {
           maxRounds: safeRounds,
@@ -3580,6 +3688,7 @@ async function runAnalystConsultation(job, consent, extraContext = {}, maxRounds
         }
       }
     });
+    evidenceDrafts.delete(job.id);
     state.selectedJob = result.job;
     state.selectedJobEvents = result.events || [];
     state.selectedJobArtifacts = result.artifacts || [];
@@ -3595,6 +3704,10 @@ async function runAnalystConsultation(job, consent, extraContext = {}, maxRounds
       }
     }
   } catch (error) {
+    if (error.status === 400) {
+      appendMessage("system", error.message);
+      return error.message;
+    }
     applyJobErrorDetails(error);
     appendMessage("system", `Analise nao concluida: ${humanizeJobMessage(error.message, error.details)}`);
   }
@@ -3784,7 +3897,7 @@ function checkboxControl(id, text, checked) {
 
 function analystCheckboxControl(job, key, labelText) {
   const provider = state.status?.providers?.[key] || {};
-  const detected = provider.available !== false;
+  const detected = provider.available === true;
   const suffix = provider.status === "detected"
     ? "detectado; verificar antes de enviar"
     : detected ? "verificar antes de enviar" : "indisponivel";
@@ -3799,9 +3912,9 @@ function analystCheckboxControl(job, key, labelText) {
 function defaultAnalystConsent() {
   const providers = state.status?.providers || {};
   return {
-    gemini: providers.gemini?.available !== false,
-    grok: providers.grok?.available !== false,
-    openrouter: providers.openrouter?.available !== false
+    gemini: providers.gemini?.available === true,
+    grok: providers.grok?.available === true,
+    openrouter: providers.openrouter?.available === true
   };
 }
 
@@ -5097,16 +5210,14 @@ function canRunAnalystsJob(job) {
 
 function analystContext(job) {
   const metadata = job.metadata || {};
-  const visualEvidence = screenEvidenceContextForJob();
-  const persistentEvidence = persistentMemoryContextForCouncil();
-  const findings = Array.isArray(metadata.findings)
-    ? metadata.findings
-    : metadata.findings ? [String(metadata.findings)] : [];
+  const source = metadata.context || metadata;
+  const list = value => (Array.isArray(value) ? value : [value])
+    .filter(item => typeof item === "string" && item.trim());
   return {
-    constraints: metadata.constraints,
-    files: metadata.files || metadata.likelyFiles,
-    findings: [...findings, ...visualEvidence, ...persistentEvidence],
-    attempted: metadata.attempted
+    constraints: list(metadata.constraints),
+    files: list(source.files),
+    findings: list(source.findings),
+    attempted: list(source.attempted)
   };
 }
 
@@ -5125,29 +5236,11 @@ function persistentMemoryContextForCouncil() {
     .map((memory) => `Memoria persistente (${labelForMemoryKind(memory.kind)} #${memory.id}) considerada: ${memory.content}`);
 }
 
-function buildAnalystPreview(job) {
-  const context = analystContext(job);
-  const lines = [
-    "AURA Evidence Brief",
-    `Objective: ${job.goal}`,
-    `Workspace: ${job.workspace}`,
-    `Mode: ${job.mode}`,
-    `Policy: ${job.policyLevel}`,
-    "Destinations: Gemini, Grok, OpenRouter",
-    "Constraints: read-only, plan mode, no file edits, no Git commands"
-  ];
-  const files = Array.isArray(context.files) ? context.files : [];
-  if (files.length) {
-    lines.push(`Files: ${files.join(", ")}`);
-  }
-  const findings = Array.isArray(context.findings) ? context.findings : [];
-  if (findings.some((item) => /Evidencia visual consentida/.test(item))) {
-    lines.push("Visual evidence: included with explicit user consent.");
-  }
-  if (findings.some((item) => /Memoria persistente/.test(item))) {
-    lines.push("Persistent memory: cited as operator-confirmed context.");
-  }
-  return lines.join("\n");
+function buildAnalystPreview(context) {
+  return [["Arquivos", context.files], ["Constatações", context.findings], ["Tentativas", context.attempted]]
+    .filter(([, items]) => Array.isArray(items) && items.length)
+    .map(([label, items]) => label + "\n" + items.join("\n"))
+    .join("\n\n");
 }
 
 function riskForPolicy(policyLevel) {

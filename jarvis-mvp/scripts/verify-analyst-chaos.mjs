@@ -28,6 +28,7 @@ try {
   const degradedStartedAt = Date.now();
   const degraded = await runAnalysts({
     jobId: degradedJob.id,
+    context: { findings: ["Um analista retorna uma resposta inválida ou demora a responder."] },
     consent: { gemini: true, grok: true, openrouter: true },
     bins: { gemini: hangingGemini, grok: validGrok, openrouter: slowOpenRouter },
     timeoutMs: degradedJob.timeoutMs
@@ -52,6 +53,7 @@ try {
   const invalidJob = createChaosJob("Chaos: analyst returns invalid JSON", 3000);
   const invalid = await runAnalysts({
     jobId: invalidJob.id,
+    context: { findings: ["Um analista retorna uma resposta inválida ou demora a responder."] },
     consent: { gemini: true },
     bins: { gemini: invalidGemini },
     timeoutMs: invalidJob.timeoutMs
@@ -65,6 +67,7 @@ try {
   const failingJob = createChaosJob("Chaos: analyst exits immediately", 3000);
   const failed = await runAnalysts({
     jobId: failingJob.id,
+    context: { findings: ["Um analista retorna uma resposta inválida ou demora a responder."] },
     consent: { gemini: true },
     bins: { gemini: failingGemini },
     timeoutMs: failingJob.timeoutMs
@@ -78,6 +81,7 @@ try {
   const startedAt = Date.now();
   const running = runAnalysts({
     jobId: cancelJob.id,
+    context: { findings: ["Um analista retorna uma resposta inválida ou demora a responder."] },
     consent: { gemini: true },
     bins: { gemini: cancellableGemini },
     timeoutMs: cancelJob.timeoutMs

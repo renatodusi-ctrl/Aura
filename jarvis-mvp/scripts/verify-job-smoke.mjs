@@ -357,6 +357,7 @@ try {
     method: "POST",
     headers,
     body: {
+      context: { attempted: ["Teste de recuperação após indisponibilidade do provedor."] },
       consent: { gemini: true },
       bins: { gemini: hangingAnalyst },
       timeoutMs: 5000
@@ -389,6 +390,7 @@ try {
     method: "POST",
     headers,
     body: {
+      context: { attempted: ["Teste de recuperação após indisponibilidade do provedor."] },
       consent: { gemini: true },
       bins: { gemini: badGemini },
       timeoutMs: 3000

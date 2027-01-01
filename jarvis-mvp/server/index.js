@@ -49,7 +49,7 @@ import { detectCodex, runCodexAsk, runCodexImplement } from "./codexAdapter.js";
 import {
   activeAnalystProcessSummary,
   analystCircuitState,
-  buildEvidenceBrief,
+  prepareAnalystEvidence,
   cancelAnalystJobProcess,
   resetAnalystCircuit,
   runAnalysts
@@ -1319,7 +1319,7 @@ async function analystPreviewRoute(id, req, res) {
       return sendJson(res, 404, { error: "Job not found." });
     }
     const body = await readJson(req);
-    return sendJson(res, 200, { brief: buildEvidenceBrief(job, body.context || {}) });
+    return sendJson(res, 200, prepareAnalystEvidence(job, body.context));
   } catch (error) {
     return sendJson(res, 400, { error: error.message || "Could not build analyst preview." });
   }
@@ -1331,7 +1331,7 @@ async function analystsRunRoute(id, req, res) {
     const budget = normalizeAnalystBudget(body.budget || {}, { synthesize: body.synthesize === true });
     const output = await runAnalysts({
       jobId: id,
-      context: body.context || {},
+      context: body.context,
       consent: body.consent || {},
       bins: body.bins || {},
       timeoutMs: body.timeoutMs,
