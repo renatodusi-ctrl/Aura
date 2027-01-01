@@ -1,5 +1,7 @@
 # Testing
 
+Run `npm run verify` for the full isolated suite. It copies source files into a temporary folder, uses an empty home and SQLite database, and discards temporary reports on exit. Real provider credentials and the local .env are excluded. Standalone test scripts may use the current database.
+
 ## Static Verification
 
 ```powershell
@@ -32,7 +34,7 @@ node scripts\verify-jarvis-rubric.mjs
 
 The rubric gate scores AURA against six fixed scenarios: current-state briefing, Conselho briefing, decision/blocker/next-step intents, Conselho-to-implementation handoff, hanging-analysis cancellation and realtime status consistency.
 
-It writes `exports/jarvis-rubric-report.json`. Read `score` for the current 0-10 score, `dimensions` for the weaker product areas and `blockers` for P0 regressions that stop the wave. `npm run verify` runs the short presence SLO first, then this gate, so reliability data is fresh.
+The standalone command writes `exports/jarvis-rubric-report.json`. Read `score` for the current 0-10 score, `dimensions` for the weaker product areas and `blockers` for P0 regressions that stop the wave. `npm run verify` runs the short presence SLO first, then this gate, so reliability data is fresh.
 
 ## Manual Smoke Test
 

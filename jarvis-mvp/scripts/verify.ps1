@@ -8,4 +8,5 @@ if ($major -lt 22) {
 }
 
 npm run verify
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Write-Host "Verification passed."
