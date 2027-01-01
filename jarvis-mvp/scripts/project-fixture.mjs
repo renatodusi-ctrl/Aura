@@ -65,6 +65,15 @@ if(tool==='openrouter'){
 }
 if(tool==='codex'&&args[0]==='--version'){console.log('codex-cli fixture');process.exit(0);}
 if(tool==='gemini'&&args[0]==='--version'){console.log('gemini fixture');process.exit(0);}
+if(tool==='gemini'&&args[0]==='-p'&&args[1].includes("fixture-stale")){
+ const {DatabaseSync}=await import('node:sqlite');
+ const db=new DatabaseSync(${JSON.stringify(path.join(root, "data", "aura.sqlite"))});
+ process.on('SIGTERM',()=>{});
+ db.prepare("UPDATE jobs SET updated_at=datetime('now','-11 minutes') WHERE status='running' AND goal='fixture-stale'").run();
+ db.close();
+ setTimeout(()=>process.exit(9),25000);
+ await new Promise(()=>{});
+}
 if(tool==='gemini'&&args[0]==='-p'){
  console.log(JSON.stringify({findings:['fixture finding'],risks:[],open_questions:[],recommendation:'revisar',confidence:'high'}));process.exit(0);
 }

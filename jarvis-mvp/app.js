@@ -39,6 +39,8 @@ const state = {
   localFilePath: ".",
   jobs: [],
   jobProcesses: [],
+  stopOutcomes: [],
+  stoppingStale: false,
   selectedJobId: null,
   selectedJob: null,
   selectedJobEvents: [],
@@ -2056,7 +2058,15 @@ function renderExecutionControlPanel() {
   const cancelStale = document.createElement("button");
   cancelStale.type = "button";
   cancelStale.textContent = `Cancelar travadas (${staleJobs.length})`;
-  cancelStale.disabled = !staleJobs.length;
+  const labels = { terminated: "encerrado", absent: "já ausente", failed: "falha ao encerrar" };
+  for (const row of state.stopOutcomes) {
+    const item = document.createElement("li");
+    item.textContent = `#${row.jobId} · ${row.name}${row.pid ? " · PID " + row.pid : ""} · ${labels[row.status]}`;
+    list.append(item);
+  }
+  list.setAttribute("aria-live", "polite");
+  cancelStale.disabled = !staleJobs.length || state.stoppingStale;
+  if (state.stoppingStale) cancelStale.textContent = "Verificando processos…";
   cancelStale.addEventListener("click", () => cancelStaleJobs().catch((error) => logEvent("jobs.cancel_stale.failed", { error: error.message })));
   actions.append(refresh, cancelStale);
 
@@ -2064,9 +2074,19 @@ function renderExecutionControlPanel() {
 }
 
 async function cancelStaleJobs() {
-  const result = await api("/api/jobs/cancel-stale", { method: "POST", body: {} });
-  logEvent("jobs.cancel_stale.done", { count: result.count || 0 });
-  await refreshJobs();
+  if (state.stoppingStale) return;
+  state.stoppingStale = true;
+  renderExecutionControlPanel();
+  try {
+    const jobIds = state.jobs.filter(job => job.stale || hasStaleProgress(job)).map(job => job.id);
+    const result = await api("/api/jobs/cancel-stale", { method: "POST", body: { jobIds } });
+    state.stopOutcomes = result.outcomes;
+    logEvent("jobs.cancel_stale.done", { count: result.count || 0 });
+    await refreshJobs();
+  } finally {
+    state.stoppingStale = false;
+    renderExecutionControlPanel();
+  }
 }
 
 function renderJobs() {

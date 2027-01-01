@@ -49,7 +49,8 @@ export function costMeasurement(item = {}) {
 }
 
 export function hasStaleProgress(job, now = Date.now()) {
-  return job?.status === "running" && (!Number.isFinite(Date.parse(job.updatedAt)) || now - Date.parse(job.updatedAt) > 10 * 60 * 1000);
+  const updated = Date.parse(String(job?.updatedAt).replace(/^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)$/, "$1T$2Z"));
+  return job?.status === "running" && (!Number.isFinite(updated) || now - updated > 10 * 60 * 1000);
 }
 
 export function voicePresence({ status = "idle", turnState = "", muted = false } = {}) {

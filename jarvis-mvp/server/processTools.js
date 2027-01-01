@@ -110,7 +110,7 @@ export function spawnToolSync(command, args = [], options = {}) {
 }
 
 export function killProcessTree(child, signal = "SIGTERM") {
-  if (!child || child.killed) {
+  if (!child || !child.pid) {
     return;
   }
 
@@ -213,4 +213,40 @@ function escapeCmdValue(value) {
   return String(value)
     .replace(/\r?\n/g, " ")
     .replace(/([()%!^"<>&|])/g, "^$1");
+}
+
+// Detached Unix children lead their own group. Check that group even if the
+// immediate CLI has already exited. On Windows taskkill /T owns tree teardown.
+export function processTreeAlive(child) {
+  if (!child?.pid) return false;
+  try {
+    process.kill(process.platform === "win32" ? child.pid : -child.pid, 0);
+    return true;
+  } catch (error) {
+    return error.code !== "ESRCH";
+  }
+}
+
+export async function stopProcessTree(child, { alive = processTreeAlive, kill = killProcessTree, graceMs = 500 } = {}) {
+  if (!alive(child)) return "absent";
+  for (const signal of ["SIGTERM", "SIGKILL"]) {
+    kill(child, signal);
+    const until = Date.now() + graceMs;
+    while (alive(child) && Date.now() < until) {
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    if (!alive(child)) return "terminated";
+  }
+  return "failed";
+}
+
+// The CLI may close its pipes before a descendant exits. Keep this group
+// registered and retryable until the OS confirms that it no longer exists.
+export async function waitForStoppedGroup(entry) {
+  if (!entry.stopRequested) return;
+  if (entry.stop) await entry.stop;
+  while (!entry.cancelled && processTreeAlive(entry.child)) {
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  entry.cancelled = true;
 }

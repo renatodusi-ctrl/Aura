@@ -18,3 +18,5 @@ assert.equal(filterDemands(jobs, { status: "stale", now }).map((j) => j.id).join
 assert.equal(filterDemands(jobs, { status: "stale", includeDemo: true, now }).map((j) => j.id).join(","), "2,3");
 assert.equal(filterDemands(jobs, { status: "running", now }).length, 2);
 console.log("verify-job-execution-ui: ok");
+
+assert.equal(hasStaleProgress({status: "running", updatedAt: "2026-09-21 11:49:59"}, now), true);
